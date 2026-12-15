@@ -68,7 +68,7 @@ def summarise_coachee(coachee, goals, sessions_by_goal, restricted, as_of, batch
     shown = [str(v) for v in latest_values if v is not None]
     gas_figure = {
         "value": gas,
-        "formula": "mean(latest rating per goal) = (" + " + ".join(shown) + ") / " + str(len(shown)) + " = " + str(gas),
+        "formula": "mean(latest rating per goal) = (" + " + ".join(shown) + ") / " + str(len(shown)) + " = " + ("n/a" if gas is None else format(gas, ".2f")),
         "inputs": latest_inputs, "n": len(shown), "batch_id": batch_id,
     }
     summary = {"coachee_id": coachee["coachee_id"], "display_name": coachee["display_name"], "gas": gas_figure}
