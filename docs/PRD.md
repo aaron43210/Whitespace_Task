@@ -5,7 +5,7 @@
 | | |
 |---|---|
 | Product | White Spaces — 1:1 Coaching Pathway Tracker (Tool A) |
-| Version | 2.1 — 2026-12-15 |
+| Version | 2.2 — 2026-12-16 |
 | Status | Draft for review |
 | Author / owner | Aaron R |
 | Reviewers | White Spaces partners, programme lead, engineering |
@@ -18,6 +18,7 @@
 | Ver | Date | Change |
 |---|---|---|
 | 1.0 | 2026-12-15 | First PRD: single-process SQLite, in-memory read models |
+| 2.2 | 2026-12-16 | LLM gateway moved into its own `ai-gateway` service with no database credentials (5 compose services). Caseload order fixed: escalation is the first sort key (the weights alone broke FR-10). `data_issue.row_key` added. Section 17.1 lists how R0 was built and what was simplified |
 | 2.1 | 2026-12-15 | Sample data profiled. Data contract fixed to the real column names (9.3.1). 13 planted errors listed with file line and action (9.3.2). Rules refined: R4 split (missing baseline → flag), R6 correct only when unambiguous, R15 added (session coachee ≠ goal owner), R16 added (dependent rows of a blocked parent). Expected golden figures added (9.3.3). `session_id` now the source text id. `baseline` nullable |
 | 2.0 | 2026-12-15 | Production design: Postgres with row-level security, data classification and restricted-data split, multi-tenant and UAE/KSA residency model, identity seam (dev token now, OIDC later), governed AI pipeline (prompt registry, evals, guardrails, residency routing), versioned ingest with lineage, OpenTelemetry, CI/CD, SLOs, threat model, release tag on every requirement |
 
@@ -516,7 +517,9 @@ flowchart TB
   end
   subgraph App["API service, stateless, N replicas"]
     API["FastAPI<br/>auth middleware, policy check,<br/>response cache, OpenTelemetry"]
-    LLMGW["LLM gateway module<br/>policy, routing, guardrails,<br/>prompt registry, evals"]
+  end
+  subgraph AI["ai-gateway service, no DB credentials"]
+    LLMGW["LLM gateway<br/>input guard, provider adapters,<br/>output guard, prompt registry, evals"]
   end
   subgraph Jobs
     ING["Ingest worker<br/>contract, rules, publish, refresh"]
@@ -538,6 +541,7 @@ flowchart TB
 | Edge | Caddy | TLS, compression, static caching in one small binary |
 | API | Python 3.12, FastAPI, Pydantic v2, psycopg 3 async pool | Typed contracts and auto OpenAPI; async I/O for high concurrency |
 | Ingest | Same codebase, CLI entry point | One domain model, no duplicated rules |
+| AI gateway | Separate FastAPI service, own image | Holds no database credentials and accepts only `GoalDraftInput` over HTTP, so Restricted data cannot reach the model even through an API bug; can be deployed in-country or switched off per client on its own |
 | Database | PostgreSQL 16 | RLS, materialized views, JSONB, point-in-time recovery; offered as a managed service in Gulf cloud regions |
 | Pooling | PgBouncer (R1) | Thousands of client connections over a small pool; `set_config(..., true)` is transaction-local, so it is safe with transaction pooling |
 | Observability | OpenTelemetry SDK → console (R0) → OTel Collector → Grafana / Tempo / Loki (R1) | Vendor-neutral |
@@ -619,7 +623,7 @@ sequenceDiagram
 
 | | R0 — laptop | R1 — pilot (per region) |
 |---|---|---|
-| Runtime | `docker compose up`: postgres, api, web (Caddy serving the built SPA) | Containers on a managed container platform in a UAE or KSA region |
+| Runtime | `docker compose up`: db, ingest (one-shot), api, ai-gateway, web (Caddy serving the built SPA) | Containers on a managed container platform in a UAE or KSA region |
 | Database | Postgres container with a volume | Managed Postgres, PITR, private network only |
 | Secrets | `.env` (from `.env.example`) | Cloud key vault, rotated |
 | Edge | Caddy on localhost | WAF + load balancer, TLS |
@@ -638,7 +642,7 @@ sequenceDiagram
 | 2. Database | RLS on all core tables; Restricted data in its own table with an owner-only policy |
 | 3. Storage | Private notes encrypted per column (pgcrypto); key never stored in the database |
 | 4. Cache | Restricted responses are never shared-cached: `Cache-Control: private, no-store` |
-| 5. AI | Gateway accepts only `GoalDraftInput`; the type has no Restricted fields; a test proves it |
+| 5. AI | Separate `ai-gateway` service with no database credentials; accepts only `GoalDraftInput` (`extra=forbid`, so a note or flag is rejected with 422); a test proves it |
 | 6. Audit | Access denials and approvals in the hash-chained audit log |
 
 ### 11.2 Threat model (STRIDE, top items)
@@ -811,6 +815,18 @@ Trunk-based development with short-lived branches, conventional commits, forward
 cp .env.example .env
 docker compose up --build        # http://localhost:8080
 ```
+
+### 17.1 R0 as built (2026-12-16)
+
+| Area | Built | Simplified or cut, and why |
+|---|---|---|
+| Services | db, ingest (one-shot), api, ai-gateway, web | PgBouncer (R1) |
+| Ingest | Contract check, rules R1–R16, raw landing, lineage, one-transaction publish, same-files no-op | — |
+| Scoring | GAS, share, F1–F5, severity as pure Python functions in `domain.py`, read through RLS | `calc` materialized views and `api` views not built: at 245 sessions the Python calculation is sub-millisecond, and pure functions are easier to test and to explain. RLS still filters every row because the app reads `core` tables as `app_user` |
+| Cache | Per-identity response cache keyed by `snapshot_version`, ETag + 304 | `LISTEN/NOTIFY` replaced by reading `snapshot_version` per request (one indexed row) |
+| Access | Dev token, API policy, RLS on every table, Restricted table with pgcrypto, leak tests | — |
+| AI | ai-gateway service, null + OpenAI-compatible providers, input and output guards, 10-item eval, Draft → approve/reject with who and when, hash-chained audit | Residency routing, single-flight, circuit breaker, token budget (R1). Approval is idempotent by draft state rather than an `Idempotency-Key` header |
+| Ops | k6 load test | OpenTelemetry, rate limits, Playwright e2e (cut line) |
 
 ### R1 — pilot (one client, one region)
 OIDC, PgBouncer, admin upload with dry run, residency routing, coachee AI disclosure, Arabic RTL, OTel collector + dashboards, SLOs and alerts, retention job, pen test.
