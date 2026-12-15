@@ -12,7 +12,7 @@ docker compose up --build
 open http://localhost:8080
 ```
 
-Pick a role and a person in the switcher at the top and press **Switch**. The first build downloads images and packages and takes a few minutes. After that, it starts in about 30 seconds.
+Pick a role on the welcome screen, or switch person at any time from **Viewing as** at the top right. Each role lands on its own home: the coach on their caseload, the partner on the overview (the filter pills update every chart; click a dot, a bar or a name to go deeper), and the sponsor and coachee on the pathway. The first build downloads images and packages and takes a few minutes. After that, it starts in about 30 seconds.
 
 Tests (63 backend, 7 AI gateway), run with the stack up:
 
