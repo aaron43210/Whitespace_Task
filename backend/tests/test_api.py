@@ -1,0 +1,214 @@
+# API, RLS and leak tests against the real Postgres (run: docker compose run --rm api pytest)
+import hashlib
+import json
+import os
+
+import psycopg
+import pytest
+
+pytestmark = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs the compose database")
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from app import auth, config, main  # noqa: E402
+
+# Keys and values that only Restricted data carries. "escalation" alone is not used: goal texts say
+# "without escalation", so the scan looks for the JSON key instead.
+RESTRICTED_MARKERS = ['"private_note"', "Private coach note", '"escalation"', '"escalation_banner"', "wellbeing", "Refer under"]
+AI_TEST_GOAL = "G046"   # a CE20 (coach C04) goal used only by the AI flow test
+
+
+@pytest.fixture(scope="module")
+def client():
+    with TestClient(main.app) as test_client:
+        yield test_client
+
+
+def headers(role, subject):
+    return {"Authorization": "Bearer " + auth.issue_token(role, subject)}
+
+
+def get(client, path, role, subject):
+    return client.get(path, headers=headers(role, subject))
+
+
+def assert_no_restricted(payload):
+    text = json.dumps(payload)
+    for marker in RESTRICTED_MARKERS:
+        assert marker not in text, marker
+
+
+# Layer 1: API policy
+def test_no_token_is_401(client):
+    assert client.get("/v1/portfolio").status_code == 401
+
+
+def test_forged_token_is_401(client):
+    assert client.get("/v1/portfolio", headers={"Authorization": "Bearer abc.def.ghi"}).status_code == 401
+
+
+def test_coachee_cannot_open_another_pathway(client):
+    assert get(client, "/v1/coachees/CE02/pathway", "coachee", "CE01").status_code == 403
+
+
+def test_only_partner_opens_portfolio(client):
+    for role, subject in [("coach", "C01"), ("sponsor", "SP-CE01"), ("coachee", "CE01")]:
+        assert get(client, "/v1/portfolio", role, subject).status_code == 403
+
+
+# Leak tests: every non-coach payload is scanned for Restricted keys and values
+def test_sponsor_pathway_has_no_restricted_data(client):
+    reply = get(client, "/v1/coachees/CE02/pathway", "sponsor", "SP-CE02")   # CE02 has an escalation
+    assert reply.status_code == 200
+    body = reply.json()
+    assert_no_restricted(body)
+    assert "flags" not in body
+
+
+def test_coachee_pathway_has_no_restricted_data(client):
+    body = get(client, "/v1/coachees/CE17/pathway", "coachee", "CE17").json()   # CE17 has the wellbeing note
+    assert_no_restricted(body)
+
+
+def test_partner_views_have_no_restricted_data(client):
+    assert_no_restricted(get(client, "/v1/coachees/CE02/pathway", "partner", "P01").json())
+    assert_no_restricted(get(client, "/v1/coaches/C04/caseload", "partner", "P01").json())
+    assert_no_restricted(get(client, "/v1/portfolio", "partner", "P01").json())
+
+
+def test_sponsor_sees_only_their_coachee(client):
+    assert get(client, "/v1/coachees/CE03/pathway", "sponsor", "SP-CE02").status_code == 404
+
+
+# Coach view: own caseload only, escalation banner, ranking
+def test_coach_sees_escalation_banner_and_notes(client):
+    body = get(client, "/v1/coachees/CE02/pathway", "coach", "C01").json()
+    assert body["escalation_banner"] == config.ESCALATION_MESSAGE
+    assert "private_note" in body["goals"][0]["trend"][0]
+
+
+def test_coach_cannot_open_other_coachs_coachee(client):
+    assert get(client, "/v1/coachees/CE17/pathway", "coach", "C01").status_code == 404
+    assert get(client, "/v1/coaches/C04/caseload", "coach", "C01").status_code == 403
+
+
+def test_caseload_escalation_on_top_and_capacity_flag(client):
+    body = get(client, "/v1/coaches/C04/caseload", "coach", "C04").json()
+    assert body["coachees"][0]["coachee_id"] == "CE17"
+    assert body["coachees"][0]["flags"][0]["code"] == "F4"
+    assert body["capacity"] == {"active": 6, "max": 4, "over_capacity": True, "reason": "F5: 6 active coachees > max 4"}
+
+
+def test_pathway_gas_formula_traceable(client):
+    body = get(client, "/v1/coachees/CE03/pathway", "partner", "P01").json()
+    assert body["gas"]["value"] == 1.67
+    assert body["gas"]["formula"] == "mean(latest rating per goal) = (2 + 1 + 2) / 3 = 1.67"
+    g005 = [g for g in body["goals"] if g["goal_id"] == "G005"][0]
+    assert g005["baseline_missing"] is True
+
+
+def test_portfolio_share_and_splits_sum_to_total(client):
+    body = get(client, "/v1/portfolio", "partner", "P01").json()
+    assert body["share_at_target"]["formula"].endswith("20 / 20 = 100.0%")
+    for dimension in ["role_type", "nat_track"]:
+        assert sum(group["n"] for group in body["splits"][dimension]) == 20
+
+
+def test_data_issues_listed_for_partner(client):
+    body = get(client, "/v1/data-issues", "partner", "P01").json()
+    assert len(body["issues"]) == 29
+    assert get(client, "/v1/data-issues", "sponsor", "SP-CE01").status_code == 403
+
+
+def test_etag_gives_304_on_revisit(client):
+    first = get(client, "/v1/portfolio", "partner", "P01")
+    again = client.get("/v1/portfolio", headers={**headers("partner", "P01"), "If-None-Match": first.headers["etag"]})
+    assert again.status_code == 304
+
+
+# Layer 2 and 3: the database itself, queried as app_user with each identity
+def query_as(role, subject, sql):
+    with psycopg.connect(config.DATABASE_URL) as conn:
+        with conn.transaction():
+            conn.execute("SELECT set_config('app.tenant', %s, true), set_config('app.role', %s, true), set_config('app.subject', %s, true)",
+                         (config.TENANT_ID, role, subject))
+            return conn.execute(sql).fetchall()
+
+
+def test_rls_restricted_rows_only_for_owning_coach():
+    assert query_as("sponsor", "SP-CE02", "SELECT count(*) FROM restricted.session_private")[0][0] == 0
+    assert query_as("partner", "P01", "SELECT count(*) FROM restricted.session_private")[0][0] == 0
+    assert query_as("coachee", "CE02", "SELECT count(*) FROM restricted.session_private")[0][0] == 0
+    owners = query_as("coach", "C01", "SELECT DISTINCT coach_id FROM restricted.session_private")
+    assert owners == [("C01",)]
+
+
+def test_rls_unset_identity_sees_nothing():
+    with psycopg.connect(config.DATABASE_URL) as conn:
+        assert conn.execute("SELECT count(*) FROM core.coachee").fetchone()[0] == 0
+
+
+def test_rls_sponsor_sees_one_coachee_and_its_sessions_only():
+    assert query_as("sponsor", "SP-CE02", "SELECT coachee_id FROM core.coachee") == [("CE02",)]
+    goals = query_as("sponsor", "SP-CE02", "SELECT DISTINCT goal_id FROM core.session ORDER BY 1")
+    assert goals == [("G003",), ("G004",)]
+
+
+def test_app_user_cannot_tamper_or_read_raw():
+    with psycopg.connect(config.DATABASE_URL) as conn:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute("UPDATE ops.audit_log SET actor = 'x'")
+    with psycopg.connect(config.DATABASE_URL) as conn:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute("SELECT * FROM raw.csv_row")
+
+
+def test_note_is_encrypted_at_rest():
+    rows = query_as("coach", "C04", "SELECT private_note_enc FROM restricted.session_private LIMIT 1")
+    assert b"Private coach note" not in bytes(rows[0][0])
+
+
+# AI: off switch, Draft label, approval with who and when, audit chain
+def test_ai_off_hides_endpoints(client, monkeypatch):
+    monkeypatch.setattr(config, "AI_ENABLED", False)
+    assert client.post("/v1/goals/" + AI_TEST_GOAL + "/level-drafts", headers=headers("coach", "C04")).status_code == 404
+    assert get(client, "/v1/me", "coach", "C04").json()["ai_enabled"] is False
+
+
+def test_ai_only_for_coach(client):
+    assert client.post("/v1/goals/" + AI_TEST_GOAL + "/level-drafts", headers=headers("partner", "P01")).status_code == 404
+
+
+def test_ai_draft_approve_flow_records_who_and_when(client):
+    created = client.post("/v1/goals/" + AI_TEST_GOAL + "/level-drafts", headers=headers("coach", "C04"))
+    assert created.status_code == 201
+    draft = created.json()
+    assert draft["label"] == "Draft" and len(draft["levels"]) == 5
+
+    # The sponsor never sees a pending draft
+    sponsor_view = get(client, "/v1/coachees/CE20/pathway", "sponsor", "SP-CE20").json()
+    assert "pending_draft" not in json.dumps(sponsor_view)
+
+    # Another coach cannot approve it
+    path = "/v1/level-drafts/" + str(draft["draft_id"]) + "/approve"
+    assert client.post(path, json={}, headers=headers("coach", "C01")).status_code == 404
+
+    approved = client.post(path, json={}, headers=headers("coach", "C04")).json()
+    assert approved["status"] == "approved" and approved["decided_by"] == "C04"
+    # Idempotent repeat, conflicting decision refused
+    assert client.post(path, json={}, headers=headers("coach", "C04")).json()["decided_at"] == approved["decided_at"]
+    assert client.post("/v1/level-drafts/" + str(draft["draft_id"]) + "/reject", headers=headers("coach", "C04")).status_code == 409
+
+    # Coachee sees the approved levels, labelled AI-assisted and approved by the coach
+    goal = [g for g in get(client, "/v1/coachees/CE20/pathway", "coachee", "CE20").json()["goals"] if g["goal_id"] == AI_TEST_GOAL][0]
+    assert goal["ai_assisted"]["approved_by"] == "C04"
+    assert {level["source"] for level in goal["levels"]} == {"ai_draft_approved"}
+
+
+def test_audit_chain_links_each_row_to_the_previous():
+    with psycopg.connect(config.DATABASE_URL) as conn:
+        rows = conn.execute("SELECT prev_hash, row_hash FROM ops.audit_log ORDER BY seq").fetchall()
+    assert len(rows) >= 2
+    for i in range(1, len(rows)):
+        assert bytes(rows[i][0]) == bytes(rows[i - 1][1])
+    assert len(hashlib.sha256(b"").digest()) == len(bytes(rows[0][1]))

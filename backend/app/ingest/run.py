@@ -21,9 +21,9 @@ def publish(conn, batch_id, issues, clean):
         # Step 1: data issues for this batch
         for issue in issues:
             cur.execute(
-                "INSERT INTO ops.data_issue (batch_id, file, row_no, column_name, bad_value, rule_id, action, note)"
-                " VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
-                (batch_id, issue["file"], issue["row_no"], issue["column_name"], issue["bad_value"],
+                "INSERT INTO ops.data_issue (batch_id, file, row_no, row_key, column_name, bad_value, rule_id, action, note)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                (batch_id, issue["file"], issue["row_no"], issue["key"], issue["column_name"], issue["bad_value"],
                  issue["rule_id"], issue["action"], issue["note"]))
 
         # Step 2: clear the previous snapshot, children first

@@ -41,6 +41,9 @@ services:
       PRIVATE_NOTE_KEY: ${PRIVATE_NOTE_KEY}
       AI_ENABLED: ${AI_ENABLED}
       AI_GATEWAY_URL: http://ai-gateway:8001
+      DATA_DIR: /data
+    volumes:
+      - ./toolA_coaching:/data:ro   # read only; used by the golden tests (docker compose run --rm api pytest)
     depends_on:
       ingest: { condition: service_completed_successfully }
       ai-gateway: { condition: service_started }

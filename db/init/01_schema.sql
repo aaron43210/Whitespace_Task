@@ -124,7 +124,7 @@ CREATE TABLE restricted.session_private (
 CREATE TABLE ops.data_issue (
   issue_id bigserial PRIMARY KEY,
   batch_id bigint NOT NULL REFERENCES ops.ingest_batch,
-  file text NOT NULL, row_no int NOT NULL, column_name text, bad_value text,
+  file text NOT NULL, row_no int NOT NULL, row_key text, column_name text, bad_value text,
   rule_id text NOT NULL,
   action text NOT NULL CHECK (action IN ('block','flag','correct')),
   note text NOT NULL
