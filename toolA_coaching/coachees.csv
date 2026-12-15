@@ -1,0 +1,23 @@
+coachee_id,display_name,bank,sub_sector,location,function,role_type,nationalisation_track,coach_id,sponsor_role,engagement_start,engagement_end
+CE01,Coachee 01,Bank Alpha,Retail banking,Dubai,Treasury,Finance,None,C01,HR business partner,2026-06-22,2027-03-19
+CE02,Coachee 02,Bank Beta,Corporate banking,Abu Dhabi,Branch operations,Non-finance,Emiratisation,C01,Head of function,2026-07-13,2027-04-09
+CE03,Coachee 03,Gamma Islamic Bank,Islamic banking,Riyadh,Treasury,Finance,None,C01,HR business partner,2026-08-03,2027-04-30
+CE04,Coachee 04,Delta Insurance,Insurance,Jeddah,HR,Non-finance,None,C01,HR business partner,2026-06-15,2027-03-12
+CE05,Coachee 05,Epsilon Finance,Consumer finance,Dubai,Credit,Finance,None,C01,Line manager,2026-07-06,2027-04-02
+CE06,Coachee 06,Bank Alpha,Retail banking,Dubai,HR,Non-finance,Emiratisation,C02,HR business partner,2026-07-27,2027-04-23
+CE07,Coachee 07,Bank Beta,Corporate banking,Abu Dhabi,FP&A,Finance,Emiratisation,C02,HR business partner,2026-06-08,2027-03-05
+CE08,Coachee 08,Gamma Islamic Bank,Islamic banking,Riyadh,IT,Non-finance,Saudisation,C02,Head of function,2026-06-29,2027-03-26
+CE09,Coachee 09,Delta Insurance,Insurance,Jeddah,Financial control,Finance,None,C02,Line manager,2026-07-20,2027-04-16
+CE10,Coachee 10,Epsilon Finance,Consumer finance,Dubai,Branch operations,Non-finance,None,C02,HR business partner,2026-06-01,2027-02-26
+CE11,Coachee 11,Bank Alpha,Retail banking,Dubai,FP&A,Finance,Emiratisation,C03,Line manager,2026-06-22,2027-03-19
+CE12,Coachee 12,Bank Beta,Corporate banking,Abu Dhabi,IT,Non-finance,None,C03,HR business partner,2026-07-13,2027-04-09
+CE13,Coachee 13,Gamma Islamic Bank,Islamic banking,Riyadh,Financial control,Finance,Saudisation,C03,HR business partner,2026-08-03,2027-04-30
+CE14,Coachee 14,Delta Insurance,Insurance,Jeddah,Branch operations,Non-finance,None,C03,Head of function,2026-06-15,2027-03-12
+CE15,Coachee 15,Epsilon Finance,Consumer finance,Dubai,Financial control,Finance,Emiratisation,C04,HR business partner,2026-07-06,2027-04-02
+CE16,Coachee 16,Bank Alpha,Retail banking,Dubai,HR,Non-finance,Emiratisation,C04,HR business partner,2026-07-27,2027-04-23
+CE17,Coachee 17,Bank Beta,Corporate banking,Abu Dhabi,Credit,Finance,None,C04,Head of function,2026-06-08,2027-03-05
+CE18,Coachee 18,Gamma Islamic Bank,Islamic banking,Riyadh,IT,Non-finance,Saudisation,C04,HR business partner,2026-06-29,2027-03-26
+CE19,Coachee 19,Delta Insurance,Insurance,Jeddah,Treasury,Finance,Saudisation,C04,HR business partner,2026-07-20,2027-04-16
+CE20,Coachee 20,Epsilon Finance,Consumer finance,Dubai,HR,Non-finance,None,C04,Line manager,2026-06-01,2027-02-26
+CE21,Coachee 21,Bank Alpha,Retail banking,Dubai,Treasury,Finance,None,C05,Head of function,2026-06-22,2027-03-19
+CE07,Coachee 07,Bank Beta,Corporate banking,Abu Dhabi,FP&A,Finance,Emiratisation,C02,HR business partner,2026-06-08,2027-03-05

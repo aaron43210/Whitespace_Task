@@ -1,0 +1,65 @@
+# GAS Coaching Pathway Tracker: 5 services
+#   db         Postgres 16 (RLS, pgcrypto)
+#   ingest     one-shot: loads the CSVs, runs the rule registry, publishes, exits
+#   api        FastAPI read/write API (the only service with database access for users)
+#   ai-gateway LLM gateway: no database credentials, sees only the allow-listed GoalDraftInput
+#   web        Caddy serving the React app and proxying /v1 to the api
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: owner
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: coaching
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD}
+      INGEST_DB_PASSWORD: ${INGEST_DB_PASSWORD}
+    volumes:
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U owner -d coaching"]
+      interval: 2s
+      retries: 30
+
+  ingest:
+    build: ./backend
+    command: python -m app.ingest.run /data
+    environment:
+      DATABASE_URL: postgresql://ingest_user:${INGEST_DB_PASSWORD}@db:5432/coaching
+      PRIVATE_NOTE_KEY: ${PRIVATE_NOTE_KEY}
+      AS_OF: ${AS_OF}
+    volumes:
+      - ./toolA_coaching:/data:ro
+    depends_on:
+      db: { condition: service_healthy }
+
+  api:
+    build: ./backend
+    environment:
+      DATABASE_URL: postgresql://app_user:${APP_DB_PASSWORD}@db:5432/coaching
+      TOKEN_SECRET: ${TOKEN_SECRET}
+      PRIVATE_NOTE_KEY: ${PRIVATE_NOTE_KEY}
+      AI_ENABLED: ${AI_ENABLED}
+      AI_GATEWAY_URL: http://ai-gateway:8001
+    depends_on:
+      ingest: { condition: service_completed_successfully }
+      ai-gateway: { condition: service_started }
+
+  ai-gateway:
+    build: ./ai_gateway
+    environment:
+      AI_ENABLED: ${AI_ENABLED}
+      LLM_PROVIDER: ${LLM_PROVIDER}
+      LLM_BASE_URL: ${LLM_BASE_URL}
+      LLM_MODEL: ${LLM_MODEL}
+      LLM_API_KEY: ${LLM_API_KEY}
+
+  web:
+    build: ./web
+    ports:
+      - "8080:8080"
+    depends_on:
+      - api
+
+volumes:
+  pgdata:
