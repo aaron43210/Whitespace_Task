@@ -1,21 +1,48 @@
 # API service (FastAPI). Routes per PRD section 14.
 # Access is checked in 3 layers: route policy here, Postgres RLS, and the Restricted table policy.
+import collections
 import hashlib
 import json
+import logging
 import time
 from contextlib import asynccontextmanager
+from typing import Annotated
 
 import httpx
-from fastapi import FastAPI, Header, Request
+from fastapi import FastAPI, Header, Path, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app import auth, config, read_model
 from app.db import fetch_all, fetch_one, identity_tx, pool
 
 
+# Structured logs: one JSON object per line (NFR-13)
+logging.basicConfig(level=logging.INFO, format="%(message)s")
+log = logging.getLogger("api")
+
+ID = Annotated[str, Path(pattern=r"^[A-Za-z0-9-]{1,40}$")]   # path ids: anything else is a 400
+MAX_BODY_BYTES = 8 * 1024
+AI_DRAFTS_PER_MINUTE = 5   # per coach
+
+# shortcut: counters and the AI rate limit are per worker process (2 workers); move to Redis or Prometheus in R1.
+METRICS = {"requests": 0, "by_status": collections.Counter(), "ai_calls": collections.Counter()}
+LATENCIES_MS = collections.deque(maxlen=10000)
+AI_CALL_TIMES = collections.defaultdict(collections.deque)   # coach subject -> times of recent draft requests
+
+
+def log_event(event, **fields):
+    log.info(json.dumps({"ts": round(time.time(), 3), "event": event, **fields}, default=str))
+
+
 @asynccontextmanager
 async def lifespan(app):
+    # Fail fast on missing secrets: an empty TOKEN_SECRET would let anyone sign a token
+    missing = [name for name in ("DATABASE_URL", "TOKEN_SECRET", "PRIVATE_NOTE_KEY") if not getattr(config, name)]
+    if missing:
+        raise RuntimeError("missing required settings: " + ", ".join(missing))
     await pool.open()
     yield
     await pool.close()
@@ -33,6 +60,39 @@ def problem(status, title, detail=""):
     """RFC 9457 problem+json error, no stack trace."""
     return JSONResponse(status_code=status, content={"title": title, "status": status, "detail": detail},
                         media_type="application/problem+json")
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request(request, error):
+    return problem(400, "Invalid request", "; ".join(str(e["loc"][-1]) + ": " + e["msg"] for e in error.errors()))
+
+
+@app.exception_handler(StarletteHTTPException)
+async def http_error(request, error):
+    """Unknown route (404), wrong method (405) and the like, as problem+json like every other error."""
+    return problem(error.status_code, error.detail if isinstance(error.detail, str) else "Error")
+
+
+@app.middleware("http")
+async def observe(request, call_next):
+    """Body size cap, request metrics and one JSON access log line per request."""
+    size = request.headers.get("content-length")
+    if size is not None and size.isdigit() and int(size) > MAX_BODY_BYTES:
+        response = problem(413, "Request body too large", "limit is " + str(MAX_BODY_BYTES) + " bytes")
+        took_ms = 0.0
+    else:
+        start = time.perf_counter()
+        try:
+            response = await call_next(request)
+        except Exception as error:   # last line of defence: log it, answer 500 without a stack trace
+            log_event("error", method=request.method, path=request.url.path, error=type(error).__name__)
+            response = problem(500, "Internal error")
+        took_ms = (time.perf_counter() - start) * 1000
+    METRICS["requests"] = METRICS["requests"] + 1
+    METRICS["by_status"][response.status_code] += 1
+    LATENCIES_MS.append(took_ms)
+    log_event("request", method=request.method, path=request.url.path, status=response.status_code, ms=round(took_ms, 2))
+    return response
 
 
 def identity_from(authorization):
@@ -63,33 +123,70 @@ async def cached_read(request, identity, builder):
             hit = (etag, body)
             RESPONSE_CACHE[key] = hit
     etag, body = hit
-    if request.headers.get("if-none-match") == etag:
+    if etag_matches(request.headers.get("if-none-match"), etag):
         return Response(status_code=304, headers={"ETag": etag, "Cache-Control": cache_control})
     return Response(content=body, media_type="application/json", headers={"ETag": etag, "Cache-Control": cache_control})
 
 
-def forbidden_unless(condition):
+def etag_matches(if_none_match, etag):
+    """If-None-Match uses weak comparison and may list several tags or '*' (RFC 9110 13.1.2)."""
+    if not if_none_match:
+        return False
+    for tag in if_none_match.split(","):
+        tag = tag.strip().removeprefix("W/")
+        if tag == "*" or tag == etag:
+            return True
+    return False
+
+
+def forbidden_unless(condition, identity, request):
+    """Out-of-scope requests get a 403 and a log line with who asked for what (FR-16)."""
     if condition:
         return None
+    log_event("access_denied", role=identity["role"], subject=identity["subject"], path=request.url.path)
     return problem(403, "Forbidden", "your role cannot open this view")
+
+
+def ai_rate_ok(subject):
+    """Token window: at most AI_DRAFTS_PER_MINUTE draft requests per coach in the last 60 s."""
+    now = time.time()
+    times = AI_CALL_TIMES[subject]
+    while times and times[0] <= now - 60:
+        times.popleft()
+    if len(times) >= AI_DRAFTS_PER_MINUTE:
+        return False
+    times.append(now)
+    return True
 
 
 # Dev role switcher (R0 only; disabled in prod by removing these routes / ENV check in R1)
 class TokenRequest(BaseModel):
-    role: str
-    subject: str
+    model_config = ConfigDict(extra="forbid")
+    role: str = Field(max_length=20)
+    subject: str = Field(max_length=40)
 
 
 @app.post("/v1/dev/token")
 async def dev_token(body: TokenRequest):
-    try:
-        return {"token": auth.issue_token(body.role, body.subject)}
-    except ValueError as error:
-        return problem(422, "Invalid role or subject", str(error))
+    if not config.DEV_LOGIN:
+        return problem(404, "Not found")
+    if body.role not in config.ROLES:
+        return problem(422, "Invalid role or subject", "unknown role")
+    # Only subjects that exist in the data get a token
+    known = await known_identities()
+    if body.subject not in {item["id"] for item in known[body.role]}:
+        return problem(422, "Invalid role or subject", "unknown " + body.role + " " + body.subject)
+    return {"token": auth.issue_token(body.role, body.subject)}
 
 
 @app.get("/v1/dev/identities")
 async def dev_identities():
+    if not config.DEV_LOGIN:
+        return problem(404, "Not found")
+    return await known_identities()
+
+
+async def known_identities():
     """Subjects for the role switcher, read with a partner identity (no Restricted data)."""
     partner = {"tenant": config.TENANT_ID, "role": "partner", "subject": "P01"}
     async with identity_tx(partner) as conn:
@@ -115,24 +212,24 @@ async def me(authorization: str | None = Header(default=None)):
 
 
 @app.get("/v1/coachees/{coachee_id}/pathway")
-async def get_pathway(coachee_id: str, request: Request, authorization: str | None = Header(default=None)):
+async def get_pathway(coachee_id: ID, request: Request, authorization: str | None = Header(default=None)):
     identity, error = identity_from(authorization)
     if error:
         return error
     # Layer 1: a coachee may only open their own pathway; other roles are scoped by RLS
-    denied = forbidden_unless(identity["role"] != "coachee" or identity["subject"] == coachee_id)
+    denied = forbidden_unless(identity["role"] != "coachee" or identity["subject"] == coachee_id, identity, request)
     if denied:
         return denied
     return await cached_read(request, identity, lambda conn: read_model.pathway(conn, identity, coachee_id))
 
 
 @app.get("/v1/coaches/{coach_id}/caseload")
-async def get_caseload(coach_id: str, request: Request, authorization: str | None = Header(default=None)):
+async def get_caseload(coach_id: ID, request: Request, authorization: str | None = Header(default=None)):
     identity, error = identity_from(authorization)
     if error:
         return error
     allowed = identity["role"] == "partner" or (identity["role"] == "coach" and identity["subject"] == coach_id)
-    denied = forbidden_unless(allowed)
+    denied = forbidden_unless(allowed, identity, request)
     if denied:
         return denied
     return await cached_read(request, identity, lambda conn: read_model.caseload(conn, identity, coach_id))
@@ -143,7 +240,7 @@ async def get_portfolio(request: Request, authorization: str | None = Header(def
     identity, error = identity_from(authorization)
     if error:
         return error
-    denied = forbidden_unless(identity["role"] == "partner")
+    denied = forbidden_unless(identity["role"] == "partner", identity, request)
     if denied:
         return denied
     return await cached_read(request, identity, lambda conn: read_model.portfolio(conn, identity))
@@ -154,7 +251,7 @@ async def get_data_issues(request: Request, authorization: str | None = Header(d
     identity, error = identity_from(authorization)
     if error:
         return error
-    denied = forbidden_unless(identity["role"] in ("coach", "partner"))
+    denied = forbidden_unless(identity["role"] in ("coach", "partner"), identity, request)
     if denied:
         return denied
     return await cached_read(request, identity, read_model.data_issues)
@@ -162,11 +259,13 @@ async def get_data_issues(request: Request, authorization: str | None = Header(d
 
 # AI drafting: the api never sends Restricted data; the ai-gateway has no database access at all
 class Level(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     level: int = Field(ge=-2, le=2)
     description: str = Field(min_length=1, max_length=400)
 
 
 class ApproveRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     levels: list[Level] | None = None   # coach edits; None = approve the draft as is
 
 
@@ -202,7 +301,7 @@ async def append_audit(conn, identity, action, target):
 
 
 @app.post("/v1/goals/{goal_id}/level-drafts")
-async def create_draft(goal_id: str, authorization: str | None = Header(default=None)):
+async def create_draft(goal_id: ID, authorization: str | None = Header(default=None)):
     identity, error = identity_from(authorization)
     if error:
         return error
@@ -220,6 +319,9 @@ async def create_draft(goal_id: str, authorization: str | None = Header(default=
                                   (snap["batch_id"], goal_id))
         if blocked:
             return problem(409, "Goal excluded from AI drafting", "level text problem logged under R10")
+        # Counted only for requests that would reach the model
+        if not ai_rate_ok(identity["subject"]):
+            return problem(429, "Too many AI drafts", "limit is " + str(AI_DRAFTS_PER_MINUTE) + " per minute")
 
     # The only data that leaves the api: the allow-listed GoalDraftInput fields
     draft_input = {"statement": goal["statement"], "competency": goal["competency"],
@@ -229,7 +331,8 @@ async def create_draft(goal_id: str, authorization: str | None = Header(default=
             reply = await client.post(config.AI_GATEWAY_URL + "/v1/gas-levels", json=draft_input)
         result = reply.json()
     except (httpx.HTTPError, ValueError) as error:
-        result = {"outcome": "error", "detail": str(error), "prompt_version": "unknown", "model": "unknown"}
+        result = {"outcome": "error", "detail": type(error).__name__, "prompt_version": "unknown", "model": "unknown"}
+    METRICS["ai_calls"][result.get("outcome", "error")] += 1
 
     async with identity_tx(identity) as conn:
         await conn.execute("INSERT INTO ops.ai_invocation (tenant_id, use_case, prompt_version, model, region, input_tokens, output_tokens, latency_ms, outcome)"
@@ -237,7 +340,8 @@ async def create_draft(goal_id: str, authorization: str | None = Header(default=
                            (identity["tenant"], result.get("prompt_version", "unknown"), result.get("model", "unknown"), tenant["region"],
                             result.get("input_tokens"), result.get("output_tokens"), result.get("latency_ms"), result.get("outcome", "error")))
         if result.get("outcome") != "ok":
-            return problem(422 if result.get("outcome") == "blocked" else 502, "AI draft not produced", result.get("detail", ""))
+            status = {"blocked": 422, "unavailable": 503}.get(result.get("outcome"), 502)
+            return problem(status, "AI draft not produced", result.get("detail", ""))
         row = await fetch_one(conn, "INSERT INTO ops.ai_draft (tenant_id, goal_id, levels, prompt_version, model, status, created_by)"
                                     " VALUES (%s, %s, %s, %s, %s, 'draft', %s) RETURNING draft_id",
                               (identity["tenant"], goal_id, json.dumps(result["levels"]), result["prompt_version"], result["model"], identity["subject"]))
@@ -298,6 +402,41 @@ async def reject_draft(draft_id: int, authorization: str | None = Header(default
     return await decide(draft_id, identity, "rejected", None)
 
 
+# Ops endpoints. Caddy only proxies /v1/*, so these are reachable inside the compose network only.
 @app.get("/healthz")
 async def healthz():
+    """Liveness: the process answers."""
     return {"status": "ok"}
+
+
+@app.get("/health")
+async def health():
+    """Readiness: the database answers and a published snapshot exists."""
+    partner = {"tenant": config.TENANT_ID, "role": "partner", "subject": "P01"}
+    try:
+        async with identity_tx(partner) as conn:
+            snap = await read_model.snapshot(conn)
+    except Exception as error:   # any database failure means not ready
+        return problem(503, "Not ready", type(error).__name__)
+    if snap is None:
+        return problem(503, "Not ready", "no published snapshot")
+    return {"status": "ok", "snapshot_version": snap["snapshot_version"], "as_of": snap["as_of"].isoformat()}
+
+
+@app.get("/metrics")
+async def metrics():
+    """Request count, latency p50/p95/p99 (last 10,000 requests), AI calls by outcome, data issues by action."""
+    ordered = sorted(LATENCIES_MS)
+
+    def percentile(p):
+        return round(ordered[min(len(ordered) - 1, int(p * len(ordered)))], 2) if ordered else None
+
+    partner = {"tenant": config.TENANT_ID, "role": "partner", "subject": "P01"}
+    async with identity_tx(partner) as conn:
+        snap = await read_model.snapshot(conn)
+        issues = await fetch_all(conn, "SELECT action, count(*)::int AS n FROM ops.data_issue WHERE batch_id = %s GROUP BY action",
+                                 (snap["batch_id"],)) if snap else []
+    return {"scope": "this worker process", "requests": METRICS["requests"],
+            "by_status": {str(k): v for k, v in METRICS["by_status"].items()},
+            "latency_ms": {"p50": percentile(0.50), "p95": percentile(0.95), "p99": percentile(0.99)},
+            "ai_calls": dict(METRICS["ai_calls"]), "issues_by_action": {r["action"]: r["n"] for r in issues}}

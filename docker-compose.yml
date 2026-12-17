@@ -40,13 +40,19 @@ services:
       TOKEN_SECRET: ${TOKEN_SECRET}
       PRIVATE_NOTE_KEY: ${PRIVATE_NOTE_KEY}
       AI_ENABLED: ${AI_ENABLED}
+      DEV_LOGIN: ${DEV_LOGIN:-true}
       AI_GATEWAY_URL: http://ai-gateway:8001
       DATA_DIR: /data
     volumes:
       - ./toolA_coaching:/data:ro   # read only; used by the golden tests (docker compose run --rm api pytest)
     depends_on:
       ingest: { condition: service_completed_successfully }
-      ai-gateway: { condition: service_started }
+      ai-gateway: { condition: service_healthy }
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=2)"]
+      interval: 5s
+      retries: 12
 
   ai-gateway:
     build: ./ai_gateway
@@ -56,13 +62,19 @@ services:
       LLM_BASE_URL: ${LLM_BASE_URL}
       LLM_MODEL: ${LLM_MODEL}
       LLM_API_KEY: ${LLM_API_KEY}
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/healthz', timeout=2)"]
+      interval: 5s
+      retries: 12
 
   web:
     build: ./web
     ports:
       - "8080:8080"
     depends_on:
-      - api
+      api: { condition: service_healthy }
+    restart: unless-stopped
 
 volumes:
   pgdata:

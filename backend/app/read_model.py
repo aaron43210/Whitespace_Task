@@ -168,6 +168,7 @@ async def pathway(conn, identity, coachee_id):
         "engagement": {"start": coachee["engagement_start"].isoformat(),
                        "end": coachee["engagement_end"].isoformat() if coachee["engagement_end"] else None},
         "gas": summary["gas"], "goals": goals_out, "as_of": snap["as_of"].isoformat(),
+        "snapshot_version": snap["snapshot_version"],
     }
     if include_flags:
         result["flags"] = summary["flags"]
@@ -206,7 +207,7 @@ async def caseload(conn, identity, coach_id):
         "capacity": {"active": active, "max": coach["max_active_coachees"], "over_capacity": over,
                      "reason": ("F5: " + str(active) + " active coachees > max " + str(coach["max_active_coachees"])) if over else None},
         "severity_formula": "severity = 4*F4 + 3*F1 + 2*F3 + 1*F2; escalation always first, then severity, then days since last session",
-        "coachees": ranked, "as_of": snap["as_of"].isoformat(),
+        "coachees": ranked, "as_of": snap["as_of"].isoformat(), "snapshot_version": snap["snapshot_version"],
     }
 
 
@@ -237,7 +238,7 @@ async def portfolio(conn, identity):
             sub = domain.share_at_target(groups[name])
             scores = [v for v in groups[name].values() if v is not None]
             mean = round(sum(scores) / len(scores), 2) if scores else None
-            splits[dimension].append({"group": name, "n": sub["n"], "at_target": sub["at_target"], "mean_gas": mean, "formula": sub["formula"]})
+            splits[dimension].append({"group": name, "n": sub["n"], "at_target": sub["at_target"], "value": sub["value"], "mean_gas": mean, "formula": sub["formula"]})
 
     # Coach load vs capacity
     coaches = await fetch_all(conn, "SELECT coach_id, display_name, max_active_coachees FROM core.coach ORDER BY coach_id")
@@ -265,4 +266,5 @@ async def data_issues(conn):
     snap = await snapshot(conn)
     rows = await fetch_all(conn, "SELECT issue_id, file, row_no, row_key, column_name, bad_value, rule_id, action, note"
                                  " FROM ops.data_issue WHERE batch_id = %s ORDER BY file, row_no", (snap["batch_id"],))
-    return {"batch_id": snap["batch_id"], "issues": rows}
+    return {"batch_id": snap["batch_id"], "issues": rows, "as_of": snap["as_of"].isoformat(),
+            "snapshot_version": snap["snapshot_version"]}

@@ -4,6 +4,10 @@
 		X-Content-Type-Options nosniff
 		X-Frame-Options DENY
 		Referrer-Policy no-referrer
+		# defer: applied after the proxy adds its own headers, so Via and Server are removed too
+		defer
+		-Server
+		-Via
 		Content-Security-Policy "default-src 'self'; style-src 'self' 'unsafe-inline'"
 	}
 	handle /v1/* {

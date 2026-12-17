@@ -5,7 +5,7 @@
 | | |
 |---|---|
 | Product | White Spaces — 1:1 Coaching Pathway Tracker (Tool A) |
-| Version | 2.2 — 2026-12-16 |
+| Version | 2.3 — 2026-12-17 |
 | Status | Draft for review |
 | Author / owner | Aaron R |
 | Reviewers | White Spaces partners, programme lead, engineering |
@@ -18,6 +18,7 @@
 | Ver | Date | Change |
 |---|---|---|
 | 1.0 | 2026-12-15 | First PRD: single-process SQLite, in-memory read models |
+| 2.3 | 2026-12-17 | Gaps against PRD v1 closed: 403s logged, `/health` and `/metrics`, JSON logs, invalid id → 400, `snapshot_version` on every read, 8 KB body cap, AI rate limit 5/min per coach, gateway in-flight limit, single-flight cache, retry and circuit breaker (503), `DEV_LOGIN` switch, non-root containers with healthchecks, HTTP end-to-end check (`e2e/smoke.py`, every read endpoint × role). Every error is problem+json; dev tokens only for known subjects; unknown body fields rejected; weak and list `If-None-Match` honoured; `Server`/`Via` headers removed. See 17.1 |
 | 2.2 | 2026-12-16 | LLM gateway moved into its own `ai-gateway` service with no database credentials (5 compose services). Caseload order fixed: escalation is the first sort key (the weights alone broke FR-10). `data_issue.row_key` added. Section 17.1 lists how R0 was built and what was simplified |
 | 2.1 | 2026-12-15 | Sample data profiled. Data contract fixed to the real column names (9.3.1). 13 planted errors listed with file line and action (9.3.2). Rules refined: R4 split (missing baseline → flag), R6 correct only when unambiguous, R15 added (session coachee ≠ goal owner), R16 added (dependent rows of a blocked parent). Expected golden figures added (9.3.3). `session_id` now the source text id. `baseline` nullable |
 | 2.0 | 2026-12-15 | Production design: Postgres with row-level security, data classification and restricted-data split, multi-tenant and UAE/KSA residency model, identity seam (dev token now, OIDC later), governed AI pipeline (prompt registry, evals, guardrails, residency routing), versioned ingest with lineage, OpenTelemetry, CI/CD, SLOs, threat model, release tag on every requirement |
@@ -825,8 +826,8 @@ docker compose up --build        # http://localhost:8080
 | Scoring | GAS, share, F1–F5, severity as pure Python functions in `domain.py`, read through RLS | `calc` materialized views and `api` views not built: at 245 sessions the Python calculation is sub-millisecond, and pure functions are easier to test and to explain. RLS still filters every row because the app reads `core` tables as `app_user` |
 | Cache | Per-identity response cache keyed by `snapshot_version`, ETag + 304 | `LISTEN/NOTIFY` replaced by reading `snapshot_version` per request (one indexed row) |
 | Access | Dev token, API policy, RLS on every table, Restricted table with pgcrypto, leak tests | — |
-| AI | ai-gateway service, null + OpenAI-compatible providers, input and output guards, 10-item eval, Draft → approve/reject with who and when, hash-chained audit | Residency routing, single-flight, circuit breaker, token budget (R1). Approval is idempotent by draft state rather than an `Idempotency-Key` header |
-| Ops | k6 load test | OpenTelemetry, rate limits, Playwright e2e (cut line) |
+| AI | ai-gateway service, null + OpenAI-compatible providers, input and output guards, 10-item eval, Draft → approve/reject with who and when, hash-chained audit. In-flight limit 4, single-flight + 256-entry cache, 1 retry, breaker (3 failures → 60 s open, 503), 5 drafts per coach per minute | Residency routing, token budget (R1). Approval is idempotent by draft state rather than an `Idempotency-Key` header |
+| Ops | k6 load test, `/health` readiness, `/metrics`, JSON logs with an `access_denied` line per 403, 8 KB body cap, non-root containers with healthchecks, `DEV_LOGIN` switch, HTTP end-to-end check `e2e/smoke.py` | OpenTelemetry, read rate limits (the per-identity limit would throttle the load test's single tokens), Playwright browser e2e |
 
 ### R1 — pilot (one client, one region)
 OIDC, PgBouncer, admin upload with dry run, residency routing, coachee AI disclosure, Arabic RTL, OTel collector + dashboards, SLOs and alerts, retention job, pen test.

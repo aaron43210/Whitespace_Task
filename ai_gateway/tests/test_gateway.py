@@ -58,3 +58,69 @@ def test_ai_off_returns_404(monkeypatch):
 
 def test_eval_set_passes_the_bar():
     assert run_evals.run() >= run_evals.PASS_BAR
+
+
+# Load protection (PRD v1 section 8.5)
+class CountingProvider:
+    """Fake provider: counts calls, fails when told to."""
+    model = "counting"
+
+    def __init__(self, fail=False):
+        self.calls = 0
+        self.fail = fail
+
+    def generate(self, draft_input):
+        self.calls = self.calls + 1
+        if self.fail:
+            raise main.httpx.ConnectError("down")
+        return main.providers.NullProvider().generate(draft_input)
+
+
+def fresh_state(monkeypatch, fake):
+    monkeypatch.setattr(main, "provider", fake)
+    main.cache.clear()
+    monkeypatch.setitem(main.breaker, "failures", 0)
+    monkeypatch.setitem(main.breaker, "open_until", 0.0)
+
+
+def test_repeat_draft_is_served_from_cache(monkeypatch):
+    fake = CountingProvider()
+    fresh_state(monkeypatch, fake)
+    first = client.post("/v1/gas-levels", json=GOOD_INPUT).json()
+    second = client.post("/v1/gas-levels", json=GOOD_INPUT).json()
+    assert first == second and fake.calls == 1
+
+
+def test_provider_error_is_retried_once_then_breaker_opens_after_3(monkeypatch):
+    fake = CountingProvider(fail=True)
+    fresh_state(monkeypatch, fake)
+    for n in range(3):
+        reply = client.post("/v1/gas-levels", json={**GOOD_INPUT, "competency": "Skill " + str(n)})
+        assert reply.json()["outcome"] == "error"
+    assert fake.calls == 6   # 3 requests x (1 call + 1 retry)
+    reply = client.post("/v1/gas-levels", json=GOOD_INPUT)
+    assert reply.status_code == 503 and fake.calls == 6   # breaker open: fails fast, no model call
+
+
+def test_more_than_4_in_flight_is_refused(monkeypatch):
+    fresh_state(monkeypatch, CountingProvider())
+    for n in range(main.MAX_IN_FLIGHT):
+        main.in_flight.acquire()
+    try:
+        assert client.post("/v1/gas-levels", json=GOOD_INPUT).status_code == 503
+    finally:
+        for n in range(main.MAX_IN_FLIGHT):
+            main.in_flight.release()
+
+
+def test_extra_keys_from_the_model_are_dropped(monkeypatch):
+    class ChattyProvider(CountingProvider):
+        def generate(self, draft_input):
+            result = super().generate(draft_input)
+            for item in result["levels"]:
+                item["label"] = "extra"
+                item["description"] = "  " + item["description"] + "  "
+            return result
+    fresh_state(monkeypatch, ChattyProvider())
+    levels = client.post("/v1/gas-levels", json=GOOD_INPUT).json()["levels"]
+    assert all(set(item) == {"level", "description"} and item["description"] == item["description"].strip() for item in levels)

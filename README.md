@@ -2,24 +2,28 @@
 
 Turns the `toolA_coaching` CSVs into GAS pathways, a ranked coach caseload and a partner portfolio. Each role sees only what it should. Private notes and escalations are protected by the database itself, not only by the UI. Every bad row is listed with the action taken. AI is optional and switched off with one setting.
 
-## Run it (3 commands)
+## Run it (1 command)
 
 Needs Docker Desktop. No paid service, no API key.
 
 ```
-cp .env.example .env
-docker compose up --build
-open http://localhost:8080
+cp .env.example .env && docker compose up --build
 ```
+
+Then open **http://localhost:8080** in your browser.
 
 Pick a role on the welcome screen, or switch person at any time from **Viewing as** at the top right. Each role lands on its own home: the coach on their caseload, the partner on the overview (the filter pills update every chart; click a dot, a bar or a name to go deeper), and the sponsor and coachee on the pathway. The first build downloads images and packages and takes a few minutes. After that, it starts in about 30 seconds.
 
-Tests (63 backend, 7 AI gateway), run with the stack up:
+Tests, run with the stack up: 77 backend (domain rules, every data rule, golden figures, API, RLS, leaks, AI flow, error handling), 11 AI gateway, and an end-to-end check through the web proxy (the demo flow plus every read endpoint for every role):
 
 ```
 docker compose run --rm api pytest -q
 docker compose run --rm --no-deps ai-gateway pytest -q
+python3 e2e/smoke.py
+AI_ENABLED=false docker compose up -d --wait api ai-gateway && python3 e2e/smoke.py --ai-off
 ```
+
+Run `docker compose up -d --wait api ai-gateway` afterwards to switch AI back on.
 
 Load test: `docker run --rm -i --network whitespaces_toola_default grafana/k6 run - < loadtest/k6.js`
 
@@ -77,9 +81,11 @@ AI provider: works offline by default (`LLM_PROVIDER=null`, a template drafter).
 
 k6, 500 requests/s for 30 s through Caddy, on my laptop in Docker Desktop. The mix: 40% portfolio, 30% coach caseload, 30% pathway.
 
-| Requests | Rate | Errors | p50 | p95 | Max |
-|---|---|---|---|---|---|
-| 15,003 | 500 /s | 0% | 0.61 ms | 0.70 ms | 18 ms |
+| Requests | Rate | Errors | p95 |
+|---|---|---|---|
+| 15,001 | 500 /s | 0% | 0.98 ms |
+
+Re-run on 2026-12-17 after adding JSON request logs and metrics; the 2026-12-16 run gave p95 0.70 ms.
 
 These are cached reads: each identity's response is cached until the next data publish. An uncached request takes 6–20 ms, measured with curl straight after a restart.
 
@@ -90,14 +96,29 @@ These are cached reads: each identity's response is cached until the next data p
 | Materialized views for the scores | At 245 sessions, pure Python functions are instant. They are also easier to test and to explain. Row-level security still filters every row the API reads |
 | Arabic right-to-left toggle | The brief asked for one or two should-haves; I did AI drafting and the splits. The CSS already uses logical properties, so RTL needs only `dir="rtl"` |
 | Pre-session brief (should-have) | Time box |
-| OpenTelemetry, rate limits, PgBouncer, browser end-to-end tests | Production hardening (PRD R1). They would not change what the tool shows |
-| AI residency routing, circuit breaker, token budget | R1. The gateway already has one place to add them |
+| OpenTelemetry, read rate limits, PgBouncer, browser click-through tests | Production hardening (PRD R1). The end-to-end check runs over HTTP through the proxy, not in a browser |
+| AI residency routing, token budget | R1. The gateway already has one place to add them |
 | Real login | Excluded by the brief. The token check is the seam where single sign-on plugs in later |
 | Database migration tool | The schema loads once on a fresh volume. A migration tool is needed only once the schema changes after go-live |
 
+## Operations
+
+| What | How |
+|---|---|
+| Readiness | `GET /health` (database answers, a snapshot is published); `GET /healthz` for liveness. Compose waits on both |
+| Metrics | `GET /metrics`: request count, p50/p95/p99, AI calls by outcome, data issues by action. Per worker process |
+| Logs | One JSON line per request, plus an `access_denied` line for every 403 (who asked for what) |
+| Limits | Request body 8 KB (413). 5 AI drafts per coach per minute (429). Uvicorn sheds load above 2,000 concurrent requests (503) |
+| AI gateway | At most 4 model calls at once, the same input calls the model once (single-flight and a 256-entry cache), 1 retry, and the breaker opens for 60 s after 3 provider failures. Busy or open returns 503 and the coach writes the levels by hand |
+| Errors | Every error is `application/problem+json` with no stack trace, including unknown routes (404), wrong methods (405), invalid input (400) and unexpected failures (500, logged as an `error` line) |
+| Tokens | The role switcher signs a token only for a role and subject that exist in the data (422 otherwise) |
+| Startup | The api refuses to start without `DATABASE_URL`, `TOKEN_SECRET` and `PRIVATE_NOTE_KEY` |
+| Containers | Python services run as a non-root user; every service restarts unless stopped. `/health` and `/metrics` are not routed by Caddy |
+
 ## Known limits
 
-- The dev token endpoint is open: anyone who can reach the app can become any role. This is fine on a laptop, and must not be deployed as is.
+- The dev token endpoint lets anyone who can reach the app become any role. That is the brief's role switcher. Set `DEV_LOGIN=false` on any shared server: the switcher endpoints then return 404, and real sign-in (OIDC, R1) is needed.
+- Metrics and the AI rate limit are counted per api worker (2 workers), so the real AI limit is up to 10 per minute per coach.
 - The response cache is held in memory and grows with users. It is fine for one tenant; use Redis before multi-tenant.
 - The 100% share at GAS ≥ 0 is real for this data but says little. A partner should read the flags.
 
@@ -105,4 +126,5 @@ These are cached reads: each identity's response is cached until the next data p
 
 - [docs/PRD.md](docs/PRD.md): product and technical design (v2.2)
 - [docs/data_issues_log.md](docs/data_issues_log.md): every data issue, its row and how the tool handles it (generated with `docker compose run --rm -T ingest python -m app.ingest.issues_report`)
+- [docs/partner_memo.md](docs/partner_memo.md): one-page memo for the partners
 - [docs/ai_log.md](docs/ai_log.md): how AI was used, where it was wrong, and the tests that now catch it
