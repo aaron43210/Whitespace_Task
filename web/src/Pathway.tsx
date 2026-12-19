@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { get, Goal, Level, Me, Pathway, post } from "./api";
 import { TrendChart } from "./charts";
-import { ErrorCard, FlagBadge, gasWords, Loading, signed, StatusBadge, useToast } from "./ui";
+import { ErrorCard, FlagBadge, formatDate, gasWords, Loading, signed, StatusBadge, useToast } from "./ui";
 
 const LEVEL_NAMES: Record<number, string> = { 2: "Best plausible", 1: "Better than expected", 0: "Expected", [-1]: "Less than expected", [-2]: "Worse than today" };
 
@@ -223,7 +223,7 @@ export function PathwayView({ coacheeId, me, onBack }: { coacheeId: string; me: 
           <div className="sf-highlights">
             <div className="sf-hl">
               <div className="sf-hl-label">GAS Score</div>
-              <div className={`sf-hl-value ${(data.gas.value ?? 0) >= 0 ? "gas-positive" : "gas-negative"}`}>
+              <div className={`sf-hl-value ${data.gas.value === null ? "" : data.gas.value >= 0 ? "gas-positive" : "gas-negative"}`}>
                 {data.gas.value?.toFixed(2) ?? "–"}
               </div>
               <div className="sf-hl-sub">{words.text}</div>
@@ -241,9 +241,9 @@ export function PathwayView({ coacheeId, me, onBack }: { coacheeId: string; me: 
             <div className="sf-hl">
               <div className="sf-hl-label">Last Session</div>
               <div className="sf-hl-value" style={{ fontSize: 14 }}>
-                {lastDate ? new Date(lastDate).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) : "–"}
+                {lastDate ? formatDate(lastDate, { day: "numeric", month: "short" }) : "–"}
               </div>
-              <div className="sf-hl-sub">engagement to {data.engagement.end ? new Date(data.engagement.end).toLocaleDateString("en-GB", { month: "short", year: "numeric" }) : "open"}</div>
+              <div className="sf-hl-sub">engagement to {data.engagement.end ? formatDate(data.engagement.end, { month: "short", year: "numeric" }) : "open"}</div>
             </div>
           </div>
 

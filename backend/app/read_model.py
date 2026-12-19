@@ -12,6 +12,22 @@ async def snapshot(conn):
                                  " WHERE status = 'published' ORDER BY snapshot_version DESC LIMIT 1")
 
 
+async def cache_stamp(conn):
+    """Published snapshot version plus AI draft state so every worker invalidates on draft changes."""
+    return await fetch_one(
+        conn,
+        "SELECT b.batch_id, b.snapshot_version, b.as_of, d.stamp"
+        " FROM ops.ingest_batch b"
+        " CROSS JOIN ("
+        "   SELECT coalesce(max(draft_id), 0) || ':' ||"
+        "          count(*) FILTER (WHERE status = 'draft') || ':' ||"
+        "          coalesce(max(decided_at)::text, '') AS stamp"
+        "   FROM ops.ai_draft"
+        " ) d"
+        " WHERE b.status = 'published' ORDER BY b.snapshot_version DESC LIMIT 1",
+    )
+
+
 async def load_rows(conn, coachee_filter_sql="", params=()):
     """Purpose: coachees visible to this identity (RLS), with their goals, current levels and sessions.
     Arguments: coachee_filter_sql - extra 'AND ...' on core.coachee c, with params.
@@ -86,11 +102,13 @@ def summarise_coachee(coachee, goals, sessions_by_goal, restricted, as_of, batch
     if escalation:
         flags.append({"code": "F4", "reason": config.ESCALATION_MESSAGE})
     if f1:
-        flags.append({"code": "F1", "reason": "No session in " + str(days) + " days (limit 28)"})
+        reason = "No session yet" if days is None else "No session in " + str(days) + " days (limit " + str(domain.NO_SESSION_DAYS) + ")"
+        flags.append({"code": "F1", "reason": reason})
     if f3:
-        flags.append({"code": "F3", "reason": "Commitments kept " + str(kept) + " / " + str(made) + " = " + format(100 * kept / made, ".0f") + "% (< 50%)"})
+        pct = int(domain.COMMITMENT_THRESHOLD * 100)
+        flags.append({"code": "F3", "reason": "Commitments kept " + str(kept) + " / " + str(made) + " = " + format(100 * kept / made, ".0f") + "% (< " + str(pct) + "%)"})
     if f2:
-        flags.append({"code": "F2", "reason": "No rating change over last 3 sessions: " + ", ".join(stalled_goals)})
+        flags.append({"code": "F2", "reason": "No rating change over last " + str(domain.STALL_WINDOW) + " sessions: " + ", ".join(stalled_goals)})
     summary.update({
         "flags": flags, "escalation": escalation, "days_since_last": days,
         "commitments": {"made": made, "kept": kept},
@@ -147,13 +165,15 @@ async def pathway(conn, identity, coachee_id):
             if role == "coach" and r["session_id"] in restricted:
                 point["private_note"] = restricted[r["session_id"]]["private_note"]
             trend.append(point)
+        current_levels = levels_by_goal.get(goal["goal_id"], [])
+        has_ai_level = any(l["source"] == "ai_draft_approved" for l in current_levels)
         goal_out = {
             "goal_id": goal["goal_id"], "statement": goal["statement"], "competency": goal["competency"],
             "baseline": goal["baseline"], "baseline_missing": goal["baseline"] is None,
-            "levels": [{"level": l["level"], "description": l["description"], "source": l["source"]} for l in levels_by_goal.get(goal["goal_id"], [])],
+            "levels": [{"level": l["level"], "description": l["description"], "source": l["source"]} for l in current_levels],
             "latest": {"rating": rating, "source": source, "label": "no sessions yet" if source == "baseline" else None},
             "trend": trend, "source_row_no": goal["source_row_no"],
-            "ai_assisted": approved.get(goal["goal_id"]),
+            "ai_assisted": approved.get(goal["goal_id"]) if has_ai_level else None,
         }
         if role == "coach":
             goal_out["pending_draft"] = pending.get(goal["goal_id"])

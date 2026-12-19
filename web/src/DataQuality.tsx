@@ -29,6 +29,9 @@ export function DataQuality({ initialAction }: { initialAction?: string }) {
   const all = issues.data.issues;
   const files = Array.from(new Set(all.map((i) => i.file))).sort();
   const cascade = all.filter((i) => i.rule_id === "R16");
+  const blockedRoots = Array.from(new Set(
+    cascade.map((i) => i.bad_value).filter((v): v is string => !!v && all.some((r) => r.rule_id !== "R16" && r.action === "block" && r.row_key === v)),
+  )).sort();
   const rows = all.filter((i) =>
     (action === "all" || i.action === action) && (file === "all" || i.file === file) && (showCascade || i.rule_id !== "R16") &&
     (search === "" || [i.row_key, i.note, i.bad_value, RULE_NAMES[i.rule_id]].join(" ").toLowerCase().includes(search.toLowerCase())));
@@ -76,7 +79,7 @@ export function DataQuality({ initialAction }: { initialAction?: string }) {
           {cascade.length > 0 && (
             <label className="small" style={{ display: "flex", alignItems: "center", gap: 6, marginInlineStart: "auto", fontSize: 12, color: "var(--sf-text-weak)" }}>
               <input type="checkbox" checked={showCascade} onChange={(e) => setShowCascade(e.target.checked)} />
-              Show {cascade.length} cascade rows (CE21)
+              Show {cascade.length} cascade row{cascade.length === 1 ? "" : "s"}{blockedRoots.length > 0 ? " (" + blockedRoots.join(", ") + ")" : ""}
             </label>
           )}
         </div>

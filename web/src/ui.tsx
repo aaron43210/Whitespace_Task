@@ -42,6 +42,11 @@ export function gasWords(gas: number | null): { text: string; tone: string } {
 
 export const signed = (n: number | null | undefined) => (n === null || n === undefined ? "–" : n > 0 ? "+" + n : String(n));
 
+export function formatDate(iso: string, opts: Intl.DateTimeFormatOptions = { day: "numeric", month: "short", year: "numeric" }) {
+  const value = iso.includes("T") ? iso : iso + "T00:00:00";
+  return new Date(value).toLocaleDateString("en-GB", opts);
+}
+
 const AVATAR_COLOURS: Record<Role, [string, string]> = {
   coach: ["#e8f1fc", "#1757ac"], coachee: ["#e5f5eb", "#0b6b2e"], sponsor: ["#fdf0e6", "#9a4a12"], partner: ["#efeafd", "#4b33b5"],
 };

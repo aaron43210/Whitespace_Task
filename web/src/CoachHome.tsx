@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Caseload, get } from "./api";
-import { ErrorCard, FlagBadge, gasWords, Loading, StatusBadge } from "./ui";
+import { ErrorCard, FlagBadge, formatDate, gasWords, Loading, StatusBadge } from "./ui";
 
 export function CoachHome({ coachId, isOwner, onOpen, onBack }: {
   coachId: string; isOwner: boolean;
@@ -10,7 +10,7 @@ export function CoachHome({ coachId, isOwner, onOpen, onBack }: {
   const caseload = useQuery({ queryKey: ["caseload", coachId], queryFn: () => get<Caseload>("/v1/coaches/" + coachId + "/caseload") });
   const [view, setView] = useState<"all" | "attention" | "ok">("all");
   const [search, setSearch] = useState("");
-  const [sortCol, setSortCol] = useState<"name" | "gas" | "days" | "flags">("flags");
+  const [sortCol, setSortCol] = useState<"urgency" | "name" | "gas" | "days" | "flags">("urgency");
   const [sortAsc, setSortAsc] = useState(true);
 
   if (caseload.isLoading) return <div className="wrap" style={{ padding: 24 }}><Loading /></div>;
@@ -28,15 +28,16 @@ export function CoachHome({ coachId, isOwner, onOpen, onBack }: {
       (view === "all" || (view === "attention" ? c.flags.length > 0 : c.flags.length === 0)) &&
       (search === "" || (c.display_name + " " + c.coachee_id).toLowerCase().includes(search.toLowerCase())))
     .sort((a, b) => {
+      if (sortCol === "urgency") return 0; // preserve API order: escalation -> severity -> days since session
       let v = 0;
       if (sortCol === "gas")   v = (a.gas.value ?? -99) - (b.gas.value ?? -99);
       if (sortCol === "days")  v = (a.days_since_last ?? 999) - (b.days_since_last ?? 999);
-      if (sortCol === "flags") v = b.flags.length - a.flags.length;
+      if (sortCol === "flags") v = a.flags.length - b.flags.length;
       if (sortCol === "name")  v = a.display_name.localeCompare(b.display_name);
       return sortAsc ? v : -v;
     });
 
-  function thClick(col: typeof sortCol) {
+  function thClick(col: Exclude<typeof sortCol, "urgency">) {
     if (sortCol === col) setSortAsc(!sortAsc);
     else { setSortCol(col); setSortAsc(col === "flags" ? false : true); }
   }
@@ -103,7 +104,7 @@ export function CoachHome({ coachId, isOwner, onOpen, onBack }: {
           </div>
           <div className="sf-hl">
             <div className="sf-hl-label">As Of</div>
-            <div className="sf-hl-value" style={{ fontSize: 14 }}>{data.coachees[0] ? "10 Dec 2026" : "—"}</div>
+            <div className="sf-hl-value" style={{ fontSize: 14 }}>{formatDate(data.as_of)}</div>
             <div className="sf-hl-sub">data snapshot</div>
           </div>
         </div>
@@ -183,7 +184,7 @@ export function CoachHome({ coachId, isOwner, onOpen, onBack }: {
                     <td style={{ fontSize: 12 }}>
                       {c.days_since_last === null ? (
                         <span className="sf-badge neutral">Never</span>
-                      ) : c.days_since_last > 28 ? (
+                      ) : c.flags.some((f) => f.code === "F1") ? (
                         <span className="sf-badge error">{c.days_since_last} days ago</span>
                       ) : (
                         <span>{c.days_since_last} days ago</span>
@@ -193,7 +194,7 @@ export function CoachHome({ coachId, isOwner, onOpen, onBack }: {
                       {keptPct === null ? "—" : (
                         <>
                           {c.commitments.kept}/{c.commitments.made}
-                          <span style={{ marginInlineStart: 6, color: keptPct < 50 ? "var(--sf-error)" : "var(--sf-success)" }}>
+                          <span style={{ marginInlineStart: 6, color: c.flags.some((f) => f.code === "F3") ? "var(--sf-error)" : "var(--sf-success)" }}>
                             ({keptPct}%)
                           </span>
                         </>

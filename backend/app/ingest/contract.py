@@ -1,6 +1,7 @@
 # Data contract: the files and columns the ingest expects (PRD 9.3.1)
 import csv
 import hashlib
+import io
 import os
 
 FILES = {
@@ -40,9 +41,8 @@ def read_files(folder):
             content = raw_file.read()
         sha256 = hashlib.sha256(content).hexdigest()
 
-        # utf-8-sig drops a byte-order mark if a spreadsheet added one
-        text_lines = content.decode("utf-8-sig").splitlines()
-        reader = csv.reader(text_lines)
+        # utf-8-sig drops a byte-order mark if a spreadsheet added one; StringIO preserves quoted newlines
+        reader = csv.reader(io.StringIO(content.decode("utf-8-sig"), newline=""))
         header = next(reader)
         header = [column.strip() for column in header]
 

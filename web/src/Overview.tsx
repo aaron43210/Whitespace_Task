@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { get, Portfolio } from "./api";
 import { CapacityBars, DotStrip, GroupBars } from "./charts";
-import { ErrorCard, FlagBadge, Loading, StatusBadge } from "./ui";
+import { ErrorCard, FlagBadge, formatDate, Loading, StatusBadge } from "./ui";
 
 type Nav = { pathway: (id: string) => void; caseload: (id: string) => void; issues: (action?: string) => void };
 
@@ -63,7 +63,7 @@ export function Overview({ nav }: { nav: Nav }) {
             <div>
               <h1>Coaching Outcomes</h1>
               <div className="sf-record-subtitle">
-                All coachees · data as of {new Date(data.as_of).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}
+                All coachees · data as of {formatDate(data.as_of, { day: "numeric", month: "long", year: "numeric" })}
               </div>
             </div>
           </div>
@@ -105,9 +105,18 @@ export function Overview({ nav }: { nav: Nav }) {
         {/* ── SF Listview controls ── */}
         <div className="sf-listview-controls" style={{ flexWrap: "wrap", gap: 8 }}>
           <Seg label="Role" value={roleType} onChange={setRoleType}
-            options={[{ id: "all", text: "All" }, { id: "finance", text: "Finance" }, { id: "non-finance", text: "Non-finance" }]} />
+            options={[
+              { id: "all", text: "All" },
+              ...(data.splits.role_type ?? []).map((s) => ({
+                id: s.group,
+                text: s.group === "finance" ? "Finance" : s.group === "non-finance" ? "Non-finance" : s.group,
+              })),
+            ]} />
           <Seg label="Track" value={track} onChange={setTrack}
-            options={[{ id: "all", text: "All" }, { id: "Emiratisation", text: "Emiratisation" }, { id: "Saudisation", text: "Saudisation" }, { id: "None", text: "None" }]} />
+            options={[
+              { id: "all", text: "All" },
+              ...(data.splits.nat_track ?? []).map((s) => ({ id: s.group, text: s.group })),
+            ]} />
           <Seg label="Coach" value={coach} onChange={setCoach}
             options={[{ id: "all", text: "All" }, ...data.coach_load.map((c) => ({ id: c.coach_id, text: c.display_name.replace("Coach ", "") }))]} />
           {filtered && <button className="btn-sf ghost" onClick={() => { setRoleType("all"); setTrack("all"); setCoach("all"); }}>Clear filters</button>}

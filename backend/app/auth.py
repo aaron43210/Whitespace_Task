@@ -34,6 +34,8 @@ def verify_token(authorization_header):
         claims = jwt.decode(token, config.TOKEN_SECRET, algorithms=["HS256"])
     except jwt.PyJWTError as error:
         raise AuthError("invalid token: " + str(error))
+    if claims.get("tenant") != config.TENANT_ID:
+        raise AuthError("invalid tenant")
     if claims.get("role") not in config.ROLES:
         raise AuthError("invalid role")
     return {"tenant": claims["tenant"], "role": claims["role"], "subject": claims["sub"]}

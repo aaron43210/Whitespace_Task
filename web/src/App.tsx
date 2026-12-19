@@ -89,39 +89,64 @@ function PersonPicker({ me, identities, onSwitch }: { me: Me; identities: Identi
 }
 
 // ── SF Welcome screen ────────────────────────────────────────────────────────
-function Welcome({ onSwitch }: { onSwitch: (role: Role, subject: string) => void }) {
-  const cards: { role: Role; subject: string; name: string; desc: string; icon: string; iconBg: string }[] = [
-    { role: "coach",   subject: "C04", name: "Coach Omar",          icon: "CO", iconBg: "#1B5FA8",
-      desc: "Who needs attention before my next sessions, and why?" },
-    { role: "partner", subject: "P01", name: "White Spaces Partner", icon: "WS", iconBg: "#1B7A44",
-      desc: "Caseload and outcomes across all 20 coachees." },
-    { role: "sponsor", subject: "SP-CE02", name: "Sponsor of CE02", icon: "SP", iconBg: "#7B5AAA",
-      desc: "Agreed goals and progress. Never sees private notes." },
-    { role: "coachee", subject: "CE01", name: "Coachee 01",          icon: "01", iconBg: "#B85C1A",
-      desc: "Where am I on each goal, and what did I commit to?" },
-  ];
+const ROLE_META: { role: Role; desc: (identities: Identities) => string; iconBg: string }[] = [
+  { role: "coach", iconBg: "#1B5FA8", desc: () => "Who needs attention before my next sessions, and why?" },
+  { role: "partner", iconBg: "#1B7A44", desc: (ids) => {
+    const n = ids.coachee.length;
+    return `Caseload and outcomes across all ${n} coachee${n === 1 ? "" : "s"}.`;
+  } },
+  { role: "sponsor", iconBg: "#7B5AAA", desc: () => "Agreed goals and progress. Never sees private notes." },
+  { role: "coachee", iconBg: "#B85C1A", desc: () => "Where am I on each goal, and what did I commit to?" },
+];
+
+function roleIcon(role: Role, id: string, label: string) {
+  if (role === "coachee") return id.slice(-2);
+  if (role === "partner") return "WS";
+  if (role === "sponsor") return "SP";
+  const parts = label.replace(/[()]/g, "").split(" ").filter(Boolean);
+  return ((parts[0]?.[0] ?? "") + (parts[parts.length - 1]?.[0] ?? "")).toUpperCase() || id.slice(0, 2);
+}
+
+function Welcome({ identities, loading, error, onSwitch }: {
+  identities?: Identities; loading: boolean; error: boolean;
+  onSwitch: (role: Role, subject: string) => void;
+}) {
+  const cards = identities
+    ? ROLE_META.flatMap((meta) => {
+        const first = identities[meta.role]?.[0];
+        if (!first) return [];
+        return [{
+          role: meta.role, subject: first.id, name: first.label,
+          desc: meta.desc(identities), icon: roleIcon(meta.role, first.id, first.label), iconBg: meta.iconBg,
+        }];
+      })
+    : [];
   return (
     <div className="wrap">
       <div className="sf-welcome">
         <h1>Coaching Pathways</h1>
         <p>Goal Attainment Scaling for BFSI middle managers in the UAE and Saudi Arabia.<br />Select a role to explore the tool.</p>
-        <div className="role-cards">
-          {cards.map((c) => (
-            <button key={c.role} className="role-card" onClick={() => onSwitch(c.role, c.subject)}>
-              <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 8 }}>
-                <span style={{
-                  width: 40, height: 40, borderRadius: 8,
-                  background: c.iconBg, color: "#fff",
-                  display: "grid", placeItems: "center",
-                  fontSize: 14, fontWeight: 900,
-                }}>{c.icon}</span>
-                <span className="role-chip">{ROLE_NAMES[c.role]}</span>
-              </div>
-              <h2>{c.name}</h2>
-              <p>{c.desc}</p>
-            </button>
-          ))}
-        </div>
+        {loading && <p className="muted">Loading available roles…</p>}
+        {error && <p className="muted">Demo sign-in is disabled on this server.</p>}
+        {cards.length > 0 && (
+          <div className="role-cards">
+            {cards.map((c) => (
+              <button key={c.role} className="role-card" onClick={() => onSwitch(c.role, c.subject)}>
+                <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 8 }}>
+                  <span style={{
+                    width: 40, height: 40, borderRadius: 8,
+                    background: c.iconBg, color: "#fff",
+                    display: "grid", placeItems: "center",
+                    fontSize: 14, fontWeight: 900,
+                  }}>{c.icon}</span>
+                  <span className="role-chip">{ROLE_NAMES[c.role]}</span>
+                </div>
+                <h2>{c.name}</h2>
+                <p>{c.desc}</p>
+              </button>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );
@@ -157,7 +182,7 @@ function Shell() {
   const back = () => window.history.back();
 
   let screen;
-  if (!user) screen = <Welcome onSwitch={onSwitch} />;
+  if (!user) screen = <Welcome identities={identities.data} loading={identities.isLoading} error={identities.isError} onSwitch={onSwitch} />;
   else if (page === "coachee" && id) screen = <PathwayView key={id} coacheeId={id} me={user} onBack={user.role === "coach" || user.role === "partner" ? back : undefined} />;
   else if (page === "coach" && id) screen = <CoachHome key={id} coachId={id} isOwner={user.role === "coach"} onOpen={(c) => go("coachee/" + c)} onBack={back} />;
   else if (page === "issues") screen = <DataQuality key={id ?? "all"} initialAction={id} />;

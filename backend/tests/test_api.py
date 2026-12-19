@@ -47,6 +47,12 @@ def test_forged_token_is_401(client):
     assert client.get("/v1/portfolio", headers={"Authorization": "Bearer abc.def.ghi"}).status_code == 401
 
 
+def test_wrong_tenant_token_is_401(client):
+    import jwt
+    bad = jwt.encode({"tenant": "00000000-0000-0000-0000-000000000099", "role": "partner", "sub": "P01"}, config.TOKEN_SECRET, algorithm="HS256")
+    assert client.get("/v1/portfolio", headers={"Authorization": "Bearer " + bad}).status_code == 401
+
+
 def test_coachee_cannot_open_another_pathway(client):
     assert get(client, "/v1/coachees/CE02/pathway", "coachee", "CE01").status_code == 403
 
@@ -311,3 +317,92 @@ def test_audit_chain_links_each_row_to_the_previous():
     for i in range(1, len(rows)):
         assert bytes(rows[i][0]) == bytes(rows[i - 1][1])
     assert len(hashlib.sha256(b"").digest()) == len(bytes(rows[0][1]))
+
+
+def test_ai_gateway_unavailable_returns_503_and_logs_outcome(client, monkeypatch):
+    class FakeReply:
+        status_code = 503
+
+        def json(self):
+            return {"outcome": "unavailable", "detail": "AI is busy; try again shortly",
+                    "prompt_version": "gas_levels/v1", "model": "test-model"}
+
+    async def fake_post(self, url, json=None):
+        return FakeReply()
+
+    monkeypatch.setattr(main.httpx.AsyncClient, "post", fake_post)
+    reply = client.post("/v1/goals/" + AI_TEST_GOAL + "/level-drafts", headers=headers("coach", "C04"))
+    assert reply.status_code == 503
+    assert reply.json()["detail"] == "AI is busy; try again shortly"
+
+
+def test_f1_reason_handles_zero_sessions():
+    import datetime
+    from app import read_model
+    summary = read_model.summarise_coachee(
+        {"coachee_id": "CE99", "display_name": "New Coachee"},
+        [{"goal_id": "G99", "baseline": 0}],
+        {}, {}, datetime.date(2026, 12, 10), 1, include_flags=True,
+    )
+    assert summary["flags"] == [{"code": "F1", "reason": "No session yet"}]
+
+
+def test_pathway_hides_stale_ai_provenance_when_levels_are_csv(client, monkeypatch):
+    from datetime import datetime, timezone
+    from app import read_model
+    orig_fetch_all = read_model.fetch_all
+
+    async def fake_fetch_all(conn, sql, params=()):
+        if "FROM ops.ai_draft" in sql:
+            return [{"draft_id": 999, "goal_id": "G001", "levels": [], "status": "approved",
+                     "prompt_version": "gas_levels/v1", "model": "test-model", "created_by": "C01",
+                     "decided_by": "C01", "decided_at": datetime(2026, 12, 1, tzinfo=timezone.utc)}]
+        return await orig_fetch_all(conn, sql, params)
+
+    monkeypatch.setattr(read_model, "fetch_all", fake_fetch_all)
+    main.RESPONSE_CACHE.clear()
+    body = get(client, "/v1/coachees/CE01/pathway", "coachee", "CE01").json()
+    g001 = [g for g in body["goals"] if g["goal_id"] == "G001"][0]
+    assert {lv["source"] for lv in g001["levels"]} == {"csv"}
+    assert g001["ai_assisted"] is None
+
+
+def test_contract_reads_quoted_multiline_csv(tmp_path):
+    from app.ingest import contract
+    files = {
+        "coaches.csv": "coach_id,coach_name,languages,max_active_coachees\nC01,Coach One,EN,4\n",
+        "coachees.csv": "coachee_id,display_name,bank,sub_sector,location,function,role_type,nationalisation_track,coach_id,sponsor_role,engagement_start,engagement_end\nCE01,One,Bank,Retail,Dubai,Ops,finance,None,C01,VP,2026-01-01,\n",
+        "goals.csv": "goal_id,coachee_id,goal_statement,competency,level_minus2,level_minus1,level_0,level_plus1,level_plus2,baseline_rating\nG01,CE01,\"Line one\nline two\",Comp,a,b,c,d,e,0\n",
+        "sessions.csv": "session_id,goal_id,coachee_id,session_date,gas_rating,commitments_made,commitments_kept,sponsor_checkin,private_note,escalation_flag\nS01,G01,CE01,2026-02-01,0,1,1,Y,\"note\nline 2\",N\n",
+    }
+    for name, content in files.items():
+        (tmp_path / name).write_text(content, encoding="utf-8-sig")
+    rows, _ = contract.read_files(str(tmp_path))
+    assert rows["goals.csv"][0]["goal_statement"] == "Line one\nline two"
+    assert rows["sessions.csv"][0]["private_note"] == "note\nline 2"
+
+
+def test_cached_read_uses_draft_stamp_across_workers(client, monkeypatch):
+    from app import read_model
+    orig = read_model.cache_stamp
+    stamps = iter(["1:0:", "2:1:"])
+
+    async def fake_stamp(conn):
+        row = dict(await orig(conn))
+        row["stamp"] = next(stamps)
+        return row
+
+    calls = 0
+    orig_pathway = read_model.pathway
+
+    async def counting_pathway(conn, identity, coachee_id):
+        nonlocal calls
+        calls += 1
+        return await orig_pathway(conn, identity, coachee_id)
+
+    monkeypatch.setattr(read_model, "cache_stamp", fake_stamp)
+    monkeypatch.setattr(read_model, "pathway", counting_pathway)
+    main.RESPONSE_CACHE.clear()
+    get(client, "/v1/coachees/CE01/pathway", "coachee", "CE01")
+    get(client, "/v1/coachees/CE01/pathway", "coachee", "CE01")
+    assert calls == 2

@@ -110,8 +110,10 @@ async def cached_read(request, identity, builder):
     """Purpose: serve a read with ETag support. builder(conn) returns the payload or None (not visible -> 404).
     Coach responses carry Restricted data, so they are never stored by the browser or a shared cache."""
     async with identity_tx(identity) as conn:
-        snap = await read_model.snapshot(conn)
-        key = (identity["tenant"], identity["role"], identity["subject"], request.url.path, snap["snapshot_version"])
+        snap = await read_model.cache_stamp(conn)
+        if snap is None:
+            return problem(503, "Not ready", "no published snapshot")
+        key = (identity["tenant"], identity["role"], identity["subject"], request.url.path, snap["snapshot_version"], snap["stamp"])
         cache_control = "private, no-store" if identity["role"] == "coach" else "private, no-cache"
         hit = RESPONSE_CACHE.get(key)
         if hit is None:
@@ -330,18 +332,28 @@ async def create_draft(goal_id: ID, authorization: str | None = Header(default=N
         async with httpx.AsyncClient(timeout=20) as client:
             reply = await client.post(config.AI_GATEWAY_URL + "/v1/gas-levels", json=draft_input)
         result = reply.json()
+        gateway_status = reply.status_code
     except (httpx.HTTPError, ValueError) as error:
         result = {"outcome": "error", "detail": type(error).__name__, "prompt_version": "unknown", "model": "unknown"}
-    METRICS["ai_calls"][result.get("outcome", "error")] += 1
+        gateway_status = 502
+    outcome = result.get("outcome", "error")
+    if outcome not in ("ok", "schema_fail", "timeout", "error", "blocked", "unavailable"):
+        outcome = "error"
+    detail = result.get("detail", "")
+    if not isinstance(detail, str):
+        detail = json.dumps(detail)
+    METRICS["ai_calls"][outcome] += 1
 
     async with identity_tx(identity) as conn:
         await conn.execute("INSERT INTO ops.ai_invocation (tenant_id, use_case, prompt_version, model, region, input_tokens, output_tokens, latency_ms, outcome)"
                            " VALUES (%s, 'gas_levels', %s, %s, %s, %s, %s, %s, %s)",
                            (identity["tenant"], result.get("prompt_version", "unknown"), result.get("model", "unknown"), tenant["region"],
-                            result.get("input_tokens"), result.get("output_tokens"), result.get("latency_ms"), result.get("outcome", "error")))
-        if result.get("outcome") != "ok":
-            status = {"blocked": 422, "unavailable": 503}.get(result.get("outcome"), 502)
-            return problem(status, "AI draft not produced", result.get("detail", ""))
+                            result.get("input_tokens"), result.get("output_tokens"), result.get("latency_ms"), outcome))
+        if outcome != "ok":
+            if gateway_status == 404 and "outcome" not in result:
+                return problem(404, "Not found")
+            status = {"blocked": 422, "unavailable": 503}.get(outcome, 502)
+            return problem(status, "AI draft not produced", detail)
         row = await fetch_one(conn, "INSERT INTO ops.ai_draft (tenant_id, goal_id, levels, prompt_version, model, status, created_by)"
                                     " VALUES (%s, %s, %s, %s, %s, 'draft', %s) RETURNING draft_id",
                               (identity["tenant"], goal_id, json.dumps(result["levels"]), result["prompt_version"], result["model"], identity["subject"]))

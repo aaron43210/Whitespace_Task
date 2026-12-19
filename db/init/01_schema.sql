@@ -145,7 +145,7 @@ CREATE TABLE ops.ai_invocation (
   id bigserial PRIMARY KEY, tenant_id uuid NOT NULL,
   use_case text NOT NULL, prompt_version text NOT NULL, model text NOT NULL, region text NOT NULL,
   input_tokens int, output_tokens int, latency_ms int,
-  outcome text NOT NULL CHECK (outcome IN ('ok','schema_fail','timeout','error','blocked')),
+  outcome text NOT NULL CHECK (outcome IN ('ok','schema_fail','timeout','error','blocked','unavailable')),
   at timestamptz NOT NULL DEFAULT now()
 );
 
