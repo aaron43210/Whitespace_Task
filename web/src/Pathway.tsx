@@ -153,11 +153,31 @@ function GoalCard({ goal, me, coacheeId, onDraft }: { goal: Goal; me: Me; coache
   );
 }
 
+// SF Path component: shows GAS levels as stage indicators
+function GasPath({ value }: { value: number | null }) {
+  const stages = [-2, -1, 0, 1, 2];
+  const labels: Record<number, string> = { 2: "Best", 1: "Better", 0: "Expected", [-1]: "Less", [-2]: "Worse" };
+  return (
+    <div className="sf-path" aria-label="GAS progress path">
+      {stages.map((s) => {
+        const done = value !== null && s <= value;
+        const current = value === s;
+        return (
+          <div key={s} className={"sf-path-stage" + (current ? " current" : done ? " done" : "")} title={labels[s]}>
+            <div className="sf-path-label">{labels[s]}</div>
+            <div className="sf-path-mark">{signed(s)}</div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 export function PathwayView({ coacheeId, me, onBack }: { coacheeId: string; me: Me; onBack?: () => void }) {
   const pathway = useQuery({ queryKey: ["pathway", coacheeId], queryFn: () => get<Pathway>("/v1/coachees/" + coacheeId + "/pathway") });
   const [draftGoal, setDraftGoal] = useState<string | null>(null);
-  if (pathway.isLoading) return <div className="wrap"><Loading /></div>;
-  if (pathway.error || !pathway.data) return <div className="wrap"><ErrorCard error={pathway.error} /></div>;
+  if (pathway.isLoading) return <div className="wrap" style={{ padding: 24 }}><Loading /></div>;
+  if (pathway.error || !pathway.data) return <div className="wrap" style={{ padding: 24 }}><ErrorCard error={pathway.error} /></div>;
   const data = pathway.data;
   const c = data.coachee;
   const words = gasWords(data.gas.value);
@@ -165,34 +185,85 @@ export function PathwayView({ coacheeId, me, onBack }: { coacheeId: string; me: 
   const allSessions = data.goals.flatMap((g) => g.trend);
   const made = allSessions.reduce((t, p) => t + p.commitments_made, 0);
   const kept = allSessions.reduce((t, p) => t + p.commitments_kept, 0);
+  const keptPct = made ? Math.round((100 * kept) / made) : 0;
   const lastDate = allSessions.map((p) => p.date).sort().pop();
   const goalForDrawer = data.goals.find((g) => g.goal_id === draftGoal);
 
   return (
     <>
-      <section className="hero">
+      {/* ── SF Record Header ── */}
+      <div className="sf-record-header" style={{ marginInline: 0 }}>
         <div className="wrap">
-          {onBack && <button className="back" onClick={onBack}>‹ Back</button>}
-          <h1>{own ? "Your coaching pathway" : c.display_name}</h1>
-          <p>{c.function} · {c.role_type === "finance" ? "Finance role" : "Non-finance role"} · {c.bank}, {c.location}{c.nat_track !== "None" ? " · " + c.nat_track : ""} · coach {c.coach_id}</p>
-          <div className="kpis">
-            <div className="kpi"><div className="value">{data.gas.value?.toFixed(2) ?? "–"}</div><div className="label">GAS score · {words.text.toLowerCase()}</div></div>
-            <div className="kpi"><div className="value">{data.goals.length}</div><div className="label">goals in the pathway</div></div>
-            <div className="kpi"><div className="value">{made ? Math.round((100 * kept) / made) : 0}%</div><div className="label">commitments kept ({kept} of {made})</div></div>
-            <div className="kpi"><div className="value" style={{ fontSize: "1.3rem", paddingBlock: 6 }}>{lastDate ? new Date(lastDate).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) : "–"}</div><div className="label">last session · engagement to {data.engagement.end ? new Date(data.engagement.end).toLocaleDateString("en-GB", { month: "short", year: "numeric" }) : "open"}</div></div>
+          {onBack && (
+            <div className="sf-breadcrumb">
+              <button className="sf-bc-btn" onClick={onBack}>Coachees</button>
+              <span className="sf-breadcrumb-sep">›</span>
+              <span>{c.display_name}</span>
+            </div>
+          )}
+          <div className="sf-record-title-row">
+            <span className="sf-record-icon" style={{ background: "#1B5FA8", color: "#fff" }}>
+              {coacheeId.slice(2)}
+            </span>
+            <div>
+              <h1>{own ? "Your Coaching Pathway" : c.display_name}</h1>
+              <div className="sf-record-subtitle">
+                {c.function} · {c.role_type === "finance" ? "Finance" : "Non-finance"} · {c.bank}, {c.location}
+                {c.nat_track !== "None" ? " · " + c.nat_track : ""} · Coach {c.coach_id}
+              </div>
+            </div>
+            {data.escalation_banner && (
+              <div className="sf-actions">
+                <StatusBadge severity="critical" icon="!">Escalation (coach only)</StatusBadge>
+              </div>
+            )}
+          </div>
+
+          {/* SF Highlights */}
+          <div className="sf-highlights">
+            <div className="sf-hl">
+              <div className="sf-hl-label">GAS Score</div>
+              <div className={`sf-hl-value ${(data.gas.value ?? 0) >= 0 ? "gas-positive" : "gas-negative"}`}>
+                {data.gas.value?.toFixed(2) ?? "–"}
+              </div>
+              <div className="sf-hl-sub">{words.text}</div>
+            </div>
+            <div className="sf-hl">
+              <div className="sf-hl-label">Goals</div>
+              <div className="sf-hl-value">{data.goals.length}</div>
+              <div className="sf-hl-sub">in pathway</div>
+            </div>
+            <div className="sf-hl">
+              <div className="sf-hl-label">Commitments Kept</div>
+              <div className="sf-hl-value" style={keptPct < 50 ? { color: "var(--sf-error)" } : {}}>{keptPct}%</div>
+              <div className="sf-hl-sub">{kept} of {made}</div>
+            </div>
+            <div className="sf-hl">
+              <div className="sf-hl-label">Last Session</div>
+              <div className="sf-hl-value" style={{ fontSize: 14 }}>
+                {lastDate ? new Date(lastDate).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) : "–"}
+              </div>
+              <div className="sf-hl-sub">engagement to {data.engagement.end ? new Date(data.engagement.end).toLocaleDateString("en-GB", { month: "short", year: "numeric" }) : "open"}</div>
+            </div>
+          </div>
+
+          {/* SF Path for overall GAS */}
+          <div style={{ paddingInline: 16, paddingBottom: 12 }}>
+            <div style={{ fontSize: 11, fontWeight: 700, color: "var(--sf-text-weak)", textTransform: "uppercase", letterSpacing: ".06em", marginBottom: 6 }}>GAS Progress</div>
+            <GasPath value={data.gas.value !== null ? Math.round(data.gas.value) : null} />
           </div>
         </div>
-      </section>
+      </div>
 
-      <div className="wrap content">
+      <div className="wrap" style={{ paddingBlock: 16 }}>
         {data.escalation_banner && (
-          <div className="banner" role="alert">
+          <div className="banner" role="alert" style={{ marginBottom: 14 }}>
             <StatusBadge severity="critical" icon="!">Escalation</StatusBadge>
-            <div><strong>{data.escalation_banner}.</strong> <span className="small">Visible only to you as the coach. AI tools never read this note.</span></div>
+            <div><strong>{data.escalation_banner}.</strong> <span className="small">Visible only to you as coach. AI never reads this.</span></div>
           </div>
         )}
         {data.flags && data.flags.filter((f) => f.code !== "F4").length > 0 && (
-          <div className="card" style={{ marginBlockEnd: 18, display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+          <div className="card" style={{ marginBottom: 14, display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
             <b className="small">Why this coachee is flagged:</b>
             {data.flags.filter((f) => f.code !== "F4").map((f) => <FlagBadge key={f.code} flag={f} withReason />)}
           </div>
@@ -200,10 +271,10 @@ export function PathwayView({ coacheeId, me, onBack }: { coacheeId: string; me: 
         <div className="grid">
           {data.goals.map((goal) => <GoalCard key={goal.goal_id} goal={goal} me={me} coacheeId={coacheeId} onDraft={() => setDraftGoal(goal.goal_id)} />)}
         </div>
-        <details className="card" style={{ marginBlockStart: 18 }}>
+        <details className="card" style={{ marginTop: 18 }}>
           <summary>How is the GAS score calculated?</summary>
           <p><code>{data.gas.formula}</code></p>
-          <p className="muted small">Each goal counts equally. The latest rating is the most recent valid session; a goal with no session uses its starting rating. Data as of {data.as_of}, batch {data.gas.batch_id}.</p>
+          <p className="muted small">Each goal counts equally. Latest rating = most recent valid session; no session uses the starting rating. Data as of {data.as_of}, batch {data.gas.batch_id}.</p>
         </details>
       </div>
       {goalForDrawer && <DraftDrawer goal={goalForDrawer} coacheeId={coacheeId} onClose={() => setDraftGoal(null)} />}

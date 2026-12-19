@@ -33,40 +33,72 @@ export function DataQuality({ initialAction }: { initialAction?: string }) {
     (action === "all" || i.action === action) && (file === "all" || i.file === file) && (showCascade || i.rule_id !== "R16") &&
     (search === "" || [i.row_key, i.note, i.bad_value, RULE_NAMES[i.rule_id]].join(" ").toLowerCase().includes(search.toLowerCase())));
 
+  const blockN = all.filter((i) => i.action === "block").length;
+  const flagN  = all.filter((i) => i.action === "flag").length;
+  const correctN = all.filter((i) => i.action === "correct").length;
+
   return (
     <>
-      <section className="hero">
+      {/* ── SF Record Header ── */}
+      <div className="sf-record-header" style={{ marginInline: 0 }}>
         <div className="wrap">
-          <h1>Data quality</h1>
-          <p>The source files are never edited. Each problem row is caught by a rule, logged here, and handled one of three ways.</p>
-          <div className="kpis">
-            {Object.entries(ACTIONS).map(([id, a]) => (
-              <button key={id} className="kpi" aria-pressed={action === id} onClick={() => setAction(action === id ? "all" : id)}
-                style={action === id ? { background: "#fff", color: "var(--navy)" } : undefined}>
-                <div className="value">{all.filter((i) => i.action === id).length}</div>
-                <div className="label">{a.label}: {a.meaning}</div>
-              </button>
-            ))}
+          <div className="sf-record-title-row">
+            <span className="sf-record-icon" style={{ background: "#6B3FA0", color: "#fff", fontSize: 14 }}>DQ</span>
+            <div>
+              <h1>Data Quality</h1>
+              <div className="sf-record-subtitle">Source files never edited · batch {issues.data.batch_id}</div>
+            </div>
+          </div>
+          <div className="sf-highlights">
+            {Object.entries(ACTIONS).map(([id, a]) => {
+              const n = id === "block" ? blockN : id === "flag" ? flagN : correctN;
+              return (
+                <button key={id} className="sf-hl" aria-pressed={action === id}
+                  style={{ cursor: "pointer", textAlign: "left", border: "none", background: action === id ? "var(--sf-info-lt)" : "none" }}
+                  onClick={() => setAction(action === id ? "all" : id)}>
+                  <div className="sf-hl-label">{a.label}</div>
+                  <div className="sf-hl-value" style={id === "block" && n > 0 ? { color: "var(--sf-error)" } : id === "flag" && n > 0 ? { color: "var(--sf-warning)" } : id === "correct" ? { color: "var(--sf-success)" } : {}}>{n}</div>
+                  <div className="sf-hl-sub">{a.meaning}</div>
+                </button>
+              );
+            })}
           </div>
         </div>
-      </section>
-      <div className="wrap content">
-        <div className="filters">
-          <span className="seg" role="group" aria-label="File">
+      </div>
+
+      <div className="wrap" style={{ paddingBlock: 16 }}>
+        {/* ── SF Listview controls ── */}
+        <div className="sf-listview-controls" style={{ flexWrap: "wrap", gap: 8 }}>
+          <div className="sf-seg" role="group" aria-label="File">
             {["all", ...files].map((f) => <button key={f} aria-pressed={file === f} onClick={() => setFile(f)}>{f === "all" ? "All files" : f}</button>)}
-          </span>
-          <input className="search" type="search" placeholder="Search id, value or note" aria-label="Search issues" value={search} onChange={(e) => setSearch(e.target.value)} />
-        </div>
-        <section className="card">
-          <div className="card-head">
-            <div><h2>{rows.length} issue{rows.length === 1 ? "" : "s"} shown</h2>
-              <span className="muted small">Line numbers count the header as line 1. Batch {issues.data.batch_id}.</span></div>
-            {cascade.length > 0 && (
-              <label className="small"><input type="checkbox" checked={showCascade} onChange={(e) => setShowCascade(e.target.checked)} /> Also show the {cascade.length} rows left out only because their parent was (CE21's goals and sessions)</label>
-            )}
           </div>
-          <table>
-            <thead><tr><th>What happened</th><th>Problem</th><th>Where</th><th>Value</th><th>Detail</th></tr></thead>
+          <input className="search" type="search" placeholder="🔍  Search id, value or note" aria-label="Search issues" value={search} onChange={(e) => setSearch(e.target.value)} />
+          {cascade.length > 0 && (
+            <label className="small" style={{ display: "flex", alignItems: "center", gap: 6, marginInlineStart: "auto", fontSize: 12, color: "var(--sf-text-weak)" }}>
+              <input type="checkbox" checked={showCascade} onChange={(e) => setShowCascade(e.target.checked)} />
+              Show {cascade.length} cascade rows (CE21)
+            </label>
+          )}
+        </div>
+
+        {/* ── SF Data Table ── */}
+        <div className="sf-table-wrap">
+          <div className="sf-table-header">
+            <h2>{rows.length} issue{rows.length === 1 ? "" : "s"} <span className="pill" style={{ marginInlineStart: 6 }}>{action !== "all" ? ACTIONS[action]?.label : "all"}</span></h2>
+            <span className="sf-table-actions" style={{ fontSize: 12, color: "var(--sf-text-weak)" }}>
+              Line numbers count the header as line 1.
+            </span>
+          </div>
+          <table className="sf-table">
+            <thead>
+              <tr>
+                <th>What Happened</th>
+                <th>Problem</th>
+                <th>Where</th>
+                <th>Value</th>
+                <th>Detail</th>
+              </tr>
+            </thead>
             <tbody>
               {rows.map((i) => {
                 const a = ACTIONS[i.action];
@@ -74,7 +106,7 @@ export function DataQuality({ initialAction }: { initialAction?: string }) {
                   <tr key={i.issue_id}>
                     <td><StatusBadge severity={a.severity} icon={a.icon}>{a.label}</StatusBadge></td>
                     <td><b>{RULE_NAMES[i.rule_id] ?? i.rule_id}</b> <span className="muted small">{i.rule_id}</span></td>
-                    <td>{i.row_key} <span className="muted small">· {i.file} line {i.row_no}{i.column_name ? " · " + i.column_name : ""}</span></td>
+                    <td style={{ fontSize: 12 }}>{i.row_key} <span className="muted small">· {i.file} line {i.row_no}{i.column_name ? " · " + i.column_name : ""}</span></td>
                     <td>{i.bad_value === null ? "" : i.bad_value === "" ? <span className="muted">(empty)</span> : <code>{i.bad_value}</code>}</td>
                     <td className="small">{i.note}</td>
                   </tr>
@@ -82,7 +114,7 @@ export function DataQuality({ initialAction }: { initialAction?: string }) {
               })}
             </tbody>
           </table>
-        </section>
+        </div>
       </div>
     </>
   );

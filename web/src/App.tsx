@@ -11,7 +11,6 @@ type Identities = Record<Role, Identity[]>;
 const ROLE_NAMES: Record<Role, string> = { coach: "Coach", coachee: "Coachee", sponsor: "Sponsor", partner: "Partner" };
 const ROLE_ORDER: Role[] = ["coach", "partner", "sponsor", "coachee"];
 
-// Hash routes so the browser back button works: #/, #/coachee/CE02, #/coach/C04, #/issues/block
 function useRoute(): [string[], (path: string) => void] {
   const read = () => window.location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
   const [parts, setParts] = useState(read);
@@ -28,7 +27,7 @@ async function switchTo(role: Role, subject: string) {
   setToken(reply.token);
 }
 
-// "Viewing as" picker: every demo person grouped by role, searchable
+// ── SF User Picker (dropdown from avatar in global header) ───────────────────
 function PersonPicker({ me, identities, onSwitch }: { me: Me; identities: Identities; onSwitch: (role: Role, subject: string) => void }) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -43,63 +42,99 @@ function PersonPicker({ me, identities, onSwitch }: { me: Me; identities: Identi
     <div className="picker" ref={box}>
       <button className="picker-button" onClick={() => setOpen(!open)} aria-expanded={open} aria-haspopup="listbox">
         <Avatar name={name} role={me.role} />
-        <span style={{ textAlign: "start", lineHeight: 1.15 }}><b>{name}</b><br /><span className="small" style={{ opacity: 0.75 }}>Viewing as {ROLE_NAMES[me.role].toLowerCase()}</span></span>
-        <span aria-hidden="true">▾</span>
+        <span style={{ lineHeight: 1.2 }}>
+          <b style={{ fontSize: 12 }}>{name}</b>
+          <br />
+          <span style={{ fontSize: 11, opacity: 0.7 }}>{ROLE_NAMES[me.role]}</span>
+        </span>
+        <span aria-hidden="true" style={{ fontSize: 10, opacity: 0.7 }}>▾</span>
       </button>
       {open && (
         <div className="picker-pop" role="listbox" aria-label="Switch person">
-          <input autoFocus placeholder="Search people" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search people" />
-          {ROLE_ORDER.map((role) => {
-            const people = (identities[role] ?? []).filter((p) => (p.id + " " + p.label).toLowerCase().includes(search.toLowerCase()));
-            if (people.length === 0) return null;
-            return (
-              <div key={role}>
-                <div className="picker-group">{ROLE_NAMES[role]}</div>
-                {people.map((p) => (
-                  <button key={p.id} className="picker-item" role="option" aria-selected={me.role === role && me.subject === p.id}
-                    onClick={() => { setOpen(false); setSearch(""); onSwitch(role, p.id); }}>
-                    <Avatar name={p.label} role={role} />
-                    <span style={{ flex: 1 }}>{p.label}<br /><span className="muted small">{p.id}</span></span>
-                    <span className="role-chip">{ROLE_NAMES[role]}</span>
-                  </button>
-                ))}
-              </div>
-            );
-          })}
-          <p className="muted small" style={{ margin: "8px 6px 0" }}>Demo sign-in only. A real deployment uses single sign-on.</p>
+          <div className="picker-pop-header">Switch User</div>
+          <div className="picker-pop-body">
+            <input autoFocus placeholder="🔍  Search people…" value={search}
+              onChange={(e) => setSearch(e.target.value)} aria-label="Search people" />
+            {ROLE_ORDER.map((role) => {
+              const people = (identities[role] ?? []).filter((p) =>
+                (p.id + " " + p.label).toLowerCase().includes(search.toLowerCase()));
+              if (people.length === 0) return null;
+              return (
+                <div key={role}>
+                  <div className="picker-group">{ROLE_NAMES[role]}</div>
+                  {people.map((p) => (
+                    <button key={p.id} className="picker-item" role="option"
+                      aria-selected={me.role === role && me.subject === p.id}
+                      onClick={() => { setOpen(false); setSearch(""); onSwitch(role, p.id); }}>
+                      <Avatar name={p.label} role={role} />
+                      <span className="picker-name">
+                        {p.label}
+                        <br />
+                        <span className="muted" style={{ fontSize: 11 }}>{p.id}</span>
+                      </span>
+                      <span className="role-chip">{ROLE_NAMES[role]}</span>
+                    </button>
+                  ))}
+                </div>
+              );
+            })}
+            <p className="muted small" style={{ margin: "8px 12px 6px", fontSize: 11 }}>
+              Demo sign-in. A production deployment uses company single sign-on.
+            </p>
+          </div>
         </div>
       )}
     </div>
   );
 }
 
-// First visit: one click into each role's main journey
+// ── SF Welcome screen ────────────────────────────────────────────────────────
 function Welcome({ onSwitch }: { onSwitch: (role: Role, subject: string) => void }) {
-  const cards: { role: Role; subject: string; name: string; text: string }[] = [
-    { role: "coach", subject: "C04", name: "Coach Omar", text: "Who needs attention before my next sessions, and why?" },
-    { role: "partner", subject: "P01", name: "White Spaces partner", text: "Caseload and outcomes across all coachees." },
-    { role: "sponsor", subject: "SP-CE02", name: "Sponsor of Coachee 02", text: "Agreed goals and progress, never private notes." },
-    { role: "coachee", subject: "CE01", name: "Coachee 01", text: "Where am I on each goal, and what did I commit to?" },
+  const cards: { role: Role; subject: string; name: string; desc: string; icon: string; iconBg: string }[] = [
+    { role: "coach",   subject: "C04", name: "Coach Omar",          icon: "CO", iconBg: "#1B5FA8",
+      desc: "Who needs attention before my next sessions, and why?" },
+    { role: "partner", subject: "P01", name: "White Spaces Partner", icon: "WS", iconBg: "#1B7A44",
+      desc: "Caseload and outcomes across all 20 coachees." },
+    { role: "sponsor", subject: "SP-CE02", name: "Sponsor of CE02", icon: "SP", iconBg: "#7B5AAA",
+      desc: "Agreed goals and progress. Never sees private notes." },
+    { role: "coachee", subject: "CE01", name: "Coachee 01",          icon: "01", iconBg: "#B85C1A",
+      desc: "Where am I on each goal, and what did I commit to?" },
   ];
   return (
-    <>
-      <section className="hero"><div className="wrap welcome">
-        <h1>Coaching pathways, scored the same way every time</h1>
-        <p>Goal Attainment Scaling for BFSI managers in the UAE and Saudi Arabia. Pick who you are to start.</p>
-      </div></section>
-      <div className="wrap content">
+    <div className="wrap">
+      <div className="sf-welcome">
+        <h1>Coaching Pathways</h1>
+        <p>Goal Attainment Scaling for BFSI middle managers in the UAE and Saudi Arabia.<br />Select a role to explore the tool.</p>
         <div className="role-cards">
           {cards.map((c) => (
-            <button key={c.role} className="card role-card" onClick={() => onSwitch(c.role, c.subject)}>
-              <Avatar name={c.name} role={c.role} />
-              <div><span className="role-chip">{ROLE_NAMES[c.role]}</span></div>
-              <h2 style={{ marginBlock: "8px 4px" }}>{c.name}</h2>
-              <p className="muted small" style={{ margin: 0 }}>{c.text}</p>
+            <button key={c.role} className="role-card" onClick={() => onSwitch(c.role, c.subject)}>
+              <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 8 }}>
+                <span style={{
+                  width: 40, height: 40, borderRadius: 8,
+                  background: c.iconBg, color: "#fff",
+                  display: "grid", placeItems: "center",
+                  fontSize: 14, fontWeight: 900,
+                }}>{c.icon}</span>
+                <span className="role-chip">{ROLE_NAMES[c.role]}</span>
+              </div>
+              <h2>{c.name}</h2>
+              <p>{c.desc}</p>
             </button>
           ))}
         </div>
       </div>
-    </>
+    </div>
+  );
+}
+
+// ── SF Waffle icon ───────────────────────────────────────────────────────────
+function WaffleIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 18 18" fill="currentColor" aria-hidden="true">
+      <circle cx="2.5" cy="2.5" r="2"/><circle cx="9" cy="2.5" r="2"/><circle cx="15.5" cy="2.5" r="2"/>
+      <circle cx="2.5" cy="9"   r="2"/><circle cx="9" cy="9"   r="2"/><circle cx="15.5" cy="9"   r="2"/>
+      <circle cx="2.5" cy="15.5" r="2"/><circle cx="9" cy="15.5" r="2"/><circle cx="15.5" cy="15.5" r="2"/>
+    </svg>
   );
 }
 
@@ -108,6 +143,7 @@ function Shell() {
   const me = useQuery({ queryKey: ["me"], queryFn: () => get<Me>("/v1/me"), retry: false });
   const identities = useQuery({ queryKey: ["identities"], queryFn: () => get<Identities>("/v1/dev/identities"), staleTime: Infinity });
   const [route, go] = useRoute();
+  const [globalSearch, setGlobalSearch] = useState("");
 
   async function onSwitch(role: Role, subject: string) {
     await switchTo(role, subject);
@@ -120,7 +156,6 @@ function Shell() {
   const [page, id] = route;
   const back = () => window.history.back();
 
-  // Pick the screen from the role and the route
   let screen;
   if (!user) screen = <Welcome onSwitch={onSwitch} />;
   else if (page === "coachee" && id) screen = <PathwayView key={id} coacheeId={id} me={user} onBack={user.role === "coach" || user.role === "partner" ? back : undefined} />;
@@ -131,23 +166,70 @@ function Shell() {
   else if (user.role === "sponsor") screen = <PathwayView coacheeId={user.sponsored_coachee ?? ""} me={user} />;
   else screen = <PathwayView coacheeId={user.subject} me={user} />;
 
-  const home = user?.role === "coach" ? "My coachees" : user?.role === "partner" ? "Overview" : "Pathway";
+  const homeLabel = user?.role === "coach" ? "My Coachees" : user?.role === "partner" ? "Overview" : "My Pathway";
+
   return (
     <>
-      <header className="topbar">
-        <div className="wrap">
-          <div className="brand"><span className="brand-mark" aria-hidden="true">WS</span>White Spaces <small>Coaching pathways</small></div>
-          <nav className="nav" aria-label="Main">
-            {user && <button aria-current={page === undefined || page === "coachee" || page === "coach" ? "page" : undefined} onClick={() => go("")}>{home}</button>}
-            {user && (user.role === "coach" || user.role === "partner") && (
-              <button aria-current={page === "issues" ? "page" : undefined} onClick={() => go("issues")}>Data quality</button>
-            )}
-          </nav>
-          {user && user.role === "coach" && <span className="pill" style={{ background: "rgba(255,255,255,0.12)", color: "#fff" }}>AI {user.ai_enabled ? "on · drafts need your approval" : "off"}</span>}
-          {user && identities.data && <PersonPicker me={user} identities={identities.data} onSwitch={onSwitch} />}
+      {/* ── Global Header ── */}
+      <header className="sf-global-header">
+        <button className="sf-waffle" aria-label="App Launcher" title="App Launcher"><WaffleIcon /></button>
+        <div className="sf-brand-logo">
+          <span className="sf-brand-mark">WS</span>
+          White Spaces
+        </div>
+        <div className="sf-global-search">
+          <span className="sf-search-icon" aria-hidden="true">🔍</span>
+          <input
+            type="search"
+            placeholder="Search coachees, goals, sessions…"
+            aria-label="Global search"
+            value={globalSearch}
+            onChange={(e) => setGlobalSearch(e.target.value)}
+          />
+        </div>
+        <div className="sf-header-spacer" />
+        <div className="sf-header-actions">
+          <button className="sf-icon-btn" title="Help &amp; Training" aria-label="Help">❓</button>
+          <button className="sf-icon-btn" title="Notifications" aria-label="Notifications">🔔</button>
+          {user && identities.data && (
+            <PersonPicker me={user} identities={identities.data} onSwitch={onSwitch} />
+          )}
         </div>
       </header>
-      <main>{screen}</main>
+
+      {/* ── App Nav Bar ── */}
+      <nav className="sf-nav-bar" aria-label="Application">
+        {user && (
+          <button
+            className="sf-nav-tab"
+            aria-current={!page || page === "coachee" || page === "coach" ? "page" : undefined}
+            onClick={() => go("")}
+          >
+            {homeLabel}
+          </button>
+        )}
+        {user && (user.role === "coach" || user.role === "partner") && (
+          <button
+            className="sf-nav-tab"
+            aria-current={page === "issues" ? "page" : undefined}
+            onClick={() => go("issues")}
+          >
+            Data Quality
+          </button>
+        )}
+        <div className="sf-nav-right">
+          {user?.role === "coach" && (
+            <span className="sf-ai-pill">
+              AI {user.ai_enabled ? "✓ On · approval required" : "✗ Off"}
+            </span>
+          )}
+        </div>
+      </nav>
+
+      {/* ── Page content ── */}
+      <div className="sf-page">
+        <main>{screen}</main>
+      </div>
     </>
   );
 }

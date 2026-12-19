@@ -55,35 +55,62 @@ export function Overview({ nav }: { nav: Nav }) {
 
   return (
     <>
-      <section className="hero">
+      {/* ── SF Record Header ── */}
+      <div className="sf-record-header" style={{ marginInline: 0 }}>
         <div className="wrap">
-          <h1>Coaching outcomes</h1>
-          <p>All coachees across White Spaces coaches · data as of {new Date(data.as_of).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}</p>
-          <div className="kpis">
-            <div className="kpi">
-              <div className="value">{sharePct}%</div>
-              <div className="label">at or above the expected level ({atTarget} of {shown.length})</div>
+          <div className="sf-record-title-row">
+            <span className="sf-record-icon" style={{ background: "#1B7A44", color: "#fff", fontSize: 14 }}>WS</span>
+            <div>
+              <h1>Coaching Outcomes</h1>
+              <div className="sf-record-subtitle">
+                All coachees · data as of {new Date(data.as_of).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}
+              </div>
             </div>
-            <div className="kpi"><div className="value">{shown.length}</div><div className="label">coachees {filtered ? "in this filter" : "scored"}</div></div>
-            <button className="kpi" onClick={() => document.getElementById("attention")?.scrollIntoView({ behavior: "smooth" })}>
-              <div className="value">{attention.length}</div><div className="label">need attention →</div>
+          </div>
+          <div className="sf-highlights">
+            <div className="sf-hl">
+              <div className="sf-hl-label">At / Above Expected</div>
+              <div className="sf-hl-value" style={{ color: "var(--sf-success)" }}>{sharePct}%</div>
+              <div className="sf-hl-sub">{atTarget} of {shown.length}</div>
+            </div>
+            <div className="sf-hl">
+              <div className="sf-hl-label">Coachees</div>
+              <div className="sf-hl-value">{shown.length}</div>
+              <div className="sf-hl-sub">{filtered ? "in this filter" : "scored"}</div>
+            </div>
+            <button className="sf-hl" style={{ cursor: "pointer", textAlign: "left", border: "none", background: "none" }}
+              onClick={() => document.getElementById("attention")?.scrollIntoView({ behavior: "smooth" })}>
+              <div className="sf-hl-label">Need Attention</div>
+              <div className="sf-hl-value" style={attention.length > 0 ? { color: "var(--sf-error)" } : {}}>{attention.length}</div>
+              <div className="sf-hl-sub">click to jump ↓</div>
             </button>
-            <button className="kpi" onClick={() => nav.issues()}>
-              <div className="value">{counts.block + counts.flag + counts.correct}</div><div className="label">data issues handled →</div>
+            <button className="sf-hl" style={{ cursor: "pointer", textAlign: "left", border: "none", background: "none" }}
+              onClick={() => nav.issues()}>
+              <div className="sf-hl-label">Data Issues</div>
+              <div className="sf-hl-value">{counts.block + counts.flag + counts.correct}</div>
+              <div className="sf-hl-sub">click to review →</div>
             </button>
+            {overCoaches.length > 0 && (
+              <div className="sf-hl">
+                <div className="sf-hl-label">Over Capacity</div>
+                <div className="sf-hl-value" style={{ color: "var(--sf-error)" }}>{overCoaches.length}</div>
+                <div className="sf-hl-sub">coach{overCoaches.length !== 1 ? "es" : ""}</div>
+              </div>
+            )}
           </div>
         </div>
-      </section>
+      </div>
 
-      <div className="wrap content">
-        <div className="filters filters-bar">
+      <div className="wrap" style={{ paddingBlock: 16 }}>
+        {/* ── SF Listview controls ── */}
+        <div className="sf-listview-controls" style={{ flexWrap: "wrap", gap: 8 }}>
           <Seg label="Role" value={roleType} onChange={setRoleType}
             options={[{ id: "all", text: "All" }, { id: "finance", text: "Finance" }, { id: "non-finance", text: "Non-finance" }]} />
           <Seg label="Track" value={track} onChange={setTrack}
             options={[{ id: "all", text: "All" }, { id: "Emiratisation", text: "Emiratisation" }, { id: "Saudisation", text: "Saudisation" }, { id: "None", text: "None" }]} />
           <Seg label="Coach" value={coach} onChange={setCoach}
             options={[{ id: "all", text: "All" }, ...data.coach_load.map((c) => ({ id: c.coach_id, text: c.display_name.replace("Coach ", "") }))]} />
-          {filtered && <button className="btn ghost" onClick={() => { setRoleType("all"); setTrack("all"); setCoach("all"); }}>Clear</button>}
+          {filtered && <button className="btn-sf ghost" onClick={() => { setRoleType("all"); setTrack("all"); setCoach("all"); }}>Clear filters</button>}
         </div>
 
         <div className="grid">
@@ -133,7 +160,7 @@ export function Overview({ nav }: { nav: Nav }) {
           </section>
         </div>
 
-        <details className="card" style={{ marginBlockStart: 18 }}>
+        <details className="card" style={{ marginTop: 18 }}>
           <summary>How are these numbers calculated?</summary>
           <p><code>{data.gas_formula}</code></p>
           <p><code>{data.share_at_target.formula}</code> (all coachees, no filter)</p>
